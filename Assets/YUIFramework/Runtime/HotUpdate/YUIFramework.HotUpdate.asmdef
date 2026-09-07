@@ -3,6 +3,8 @@
   "rootNamespace": "YUIFramework.HotUpdate",
   "references": [
     "YUIFramework.Runtime",
+    "YUIFramework.Bootstrap",
+    "YUIFramework.Bootstrap.YooAsset",
     "YooAsset",
     "UniTask"
   ],
@@ -16,7 +18,7 @@
   "versionDefines": [
     {
       "name": "com.tuyoogame.yooasset",
-      "expression": "2.0.0",
+      "expression": "3.0.5",
       "define": "YUIFRAMEWORK_YOOASSET"
     },
     {
