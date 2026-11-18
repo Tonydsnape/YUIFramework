@@ -9,6 +9,65 @@ YUIFramework 是一个面向 **Unity uGUI** 的可扩展 UI 框架，当前仓�
 
 > 已验证 Unity 版本：**2022.3.62f2 LTS**
 
+## Math Run 灰盒原型
+
+在 Unity Editor 打开 `Assets/Scenes/MathRunGraybox.unity` 并运行。场景通过
+YooAsset EditorSimulate 和框架资源租约加载 `GameContent` 包的
+`GrayboxArena` 预制体；离开场景时释放实例和资源。WASD/方向键或手柄左摇杆
+移动，鼠标或手柄右摇杆瞄准；鼠标左键/右扳机为攻击，E/北键为技能，
+空格/南键为闪避，F/西键为交互。这些战斗按键目前仅提供输入，不产生战斗效果。
+
+若启动中离开，灰盒入口会等待已发起的 Bootstrap 运行结束，再依次释放实例、
+资源服务和资源包；不会立即中止底层启动，清理可能延迟。多个灰盒入口串行持有
+资源包，新入口等待上一个完成清理，等待时可取消；如果清理失败，后续入口会报错，
+不会继续复用不确定状态。该协调仅覆盖灰盒入口，不负责其他资源使用方。
+
+原型是固定的障碍灰盒，尚无地图生成、楼层、战斗和真实玩法性能基准。此独立场景尚未
+接入大厅；Player 使用 Offline 模式，必须先构建并安装 `GameContent` 内置资源包，
+不能仅复制场景就运行。Windows Development Player 的离线启动和实例加载已验证；
+画面、实体手柄和实际玩法性能仍需在目标设备上验证。商业化生产启动链
+与资源包发布流程尚需进一步接入和验证。
+
+Windows 开发包可通过 EditMode 的显式测试
+`GrayboxPlayerBuildTests.BuildOfflineDevelopmentPlayer` 构建。运行前将环境变量
+`MATH_RUN_SMOKE_DIR` 设置为**不存在的绝对目录**：测试使用框架 MinimalDemo 构建
+门禁，输出独立 Player，并将完整 `GameContent` 包放入其 StreamingAssets。此输出
+仅供灰盒验证，不是生产发布包；默认启动场景和大厅不会因此改变。
+
+开发包也可运行 `.\MathRun.exe -mathrun-startup-benchmark -logFile startup.log`
+测量 Offline 启动：从灰盒入口 `Start` 到资源准备和场景实例就绪的耗时、逐帧最大帧时间
+及 Unity 已分配内存采样，结果以 `[MathRun] Startup benchmark:` 输出后自动退出。
+采样的帧时间包含启动前一帧及就绪后一帧的其他工作；内存峰值是逐帧快照，不是瞬时
+峰值或进程总内存。它不涵盖进程启动、远程下载、生产更新和场景切换，也不能与合成
+负载参数 `-mathrun-benchmark` 同时使用；失败会记录错误并以非零退出码结束，
+不输出成功报告。仅测量模式自动退出，正常启动行为不变。
+
+在该开发包目录运行以下命令可复现合成负载；运行结束后程序自动退出，
+结果以 `[MathRun] Synthetic benchmark:` 开头的 JSON 写入指定日志：
+
+```powershell
+.\MathRun.exe -mathrun-benchmark -screen-fullscreen 0 -screen-width 1280 -screen-height 720 -logFile benchmark.log
+```
+
+可加 `-mathrun-scenario baseline|units|projectiles|effects|combined` 选择空负载、
+仅 300 单位、仅 600 子弹、仅 100 特效或三者组合；默认 `combined`。各场景
+保留组合负载中对应精灵的位置，比较时使用相同相机和分辨率；并非所有精灵都在屏内。
+可加 `-mathrun-scale 1` 至 `-mathrun-scale 4` 按整数倍增加所选场景的占位数量，
+默认 1；新增精灵重复原布局和运动轨迹、会互相重叠，以保持相同可见范围，
+并非真实敌群分布。baseline 不生成精灵。报告中的 `scale` 和各类数量记录实际参数。
+场景名称或倍数无效、倍数参数重复时会报错，不会静默回退。可额外传入 `-mathrun-uncapped` 关闭
+VSync 并设置不限制目标帧率，减少等待对负载对比的掩盖；默认保留项目设置。
+采样预热 2 秒、测量 10 秒，这些均是**移动
+精灵占位**，不包含 AI、子弹碰撞或真实特效。报告记录场景及各类数量、机器、分辨率、垂直同步、
+帧时间及 CPU 主线程和 GPU 时间的 P95/P99、渲染线程时间、Draw Calls 和 Batches 的
+P95、整帧 GC 分配和内存；不可用指标由
+对应 `Available` 字段标记。主线程时间可能包含等待，GC 包含采样本身，内存包含
+预分配的采样数组；渲染线程使用 FrameTiming 数据，GPU 和渲染线程数据可能延迟。
+物理指标只统计记录到 `Physics2D.Simulate` 的帧，不是全帧物理 P95，且只反映灰盒
+本身，合成精灵没有物理。采样达到上限时 `truncated` 为 true。合成精灵现使用简单
+绘制模式，和之前使用切片模式的旧结果不直接等价。它仅用于比较灰盒渲染及
+变换开销，不能证明目标设备或未来战斗场景达到 60 FPS。
+
 ## Y2.0 改造基线
 
 Y2.0 正在按阶段建立商用基线。阶段 0 到阶段 15 已完成，阶段 16 未开始：包含资源 Bootstrap、池治理、可取消转场、消息/MVVM、商业虚拟列表、Excel 配置、安全区、本地化与主题、场景与系统 UI、运行时诊断与目标设备性能预算、Editor 页面生成/预览/构建门禁，以及独立 Hotfix.Sample 与 AOT 代码加载边界。阶段 15 已实际执行 Android ARM64 IL2CPP High 裁剪构建及产物检查，另以真正裁剪后的 Mono Player 验证反射入口；未安装 HybridCLR、未发布热更 DLL、未声称真机热更通过。中文基础字体实际使用 OFL 授权的霞鹜文楷 Regular。
