@@ -1,6 +1,6 @@
 {
   "name": "YUIFramework.Game.Tests.EditMode",
-  "references": ["YUIFramework.Game", "YUIFramework.Game.Editor", "YUIFramework.Runtime", "Unity.ugui", "Unity.TextMeshPro"],
+  "references": ["YUIFramework.Game", "YUIFramework.Game.Editor", "YUIFramework.Runtime", "YUIFramework.Editor", "Unity.ugui", "Unity.TextMeshPro", "YooAsset", "YooAsset.Editor"],
   "includePlatforms": ["Editor"],
   "autoReferenced": false,
   "optionalUnityReferences": ["TestAssemblies"]
