@@ -20,6 +20,65 @@ preparation can omit audited demo inputs, but must be revalidated and does not
 infer arbitrary code-only loads. Editor AssetDatabase preview reads are not a
 new synchronous production resource backend.
 
+The project's `Assets/BundleCollectorSetting.asset` collects prefabs under
+`Assets/GameContent/UI` and `Assets/GameContent/Gameplay` into the `GameContent` package, using case-sensitive
+prefab filenames as addresses and a separate bundle per prefab. The referenced
+sprites in `Assets/Art/UI/GUIPro/Sprite/Component/UI_Etc` are collected as
+dependencies and packed together by directory, separately from the page
+prefabs. The current Shop and Season Pass both reference that bundle; unused
+sprites are not included by the dependency collector. These sprites do not
+become independently addressable assets. Loading either page can require the
+shared bundle, so this is a measured, narrow grouping rather than a rule to
+group every texture or page. Other shared dependencies may still be placed in
+shared bundles by the builder. For example, `Shop` is an
+address in package `GameContent`; prefab names must remain unique in that
+package. The collector does not initialize the package or connect the
+commerce pages to navigation. A Bootstrap profile must explicitly include
+the package, and consumers must request its package name and retain their
+leases. A separate bundle allows independent loading but does not by itself
+guarantee on-demand network downloads: that depends on the bootstrap and
+download policy. The existing login/lobby sample still uses `ResourcesLoader`.
+
+`GameContentCollectorTests.OptionalPrefabsHaveDistinctAddressesAndBundles`
+checks collector addresses; the explicit
+`OptionalPrefabsBuildWithYooAsset` EditMode test builds a package for the
+active build target in a temporary directory, checking the shared status
+sprite bundle, page dependencies and duplicate packing. This report does not
+detect duplication between separately built Player `Resources` and bundles.
+`GameContentBootstrapPlayModeTests` exercises Bootstrap and prefab
+instantiation and release using EditorSimulate, including keeping a shared
+sprite alive after the other page is released. A separate failure case loads
+the graybox arena, requests an unregistered package, then releases the arena,
+shuts down the resource service and runner, checks the service's lease and
+native-handle accounting, and starts a fresh runner successfully. This uses a
+test entry and EditorSimulate; it does not simulate a missing built-in AB,
+network failure, or prove production startup recovery. The explicit
+`GrayboxPlayerBuildTests.BuildOfflineDevelopmentPlayer` test also builds a
+Windows Development Player with the complete built-in package under
+StreamingAssets. With `MATH_RUN_SMOKE_DIR` pointing at that output, the explicit
+`GameContentOfflineBundlePlayModeTests.SharedStatusSpritesSurviveOnePageUnloading`
+test loads the built ABs in Editor PlayMode using YooAsset Offline mode, releases
+one page, runs bundle cleanup and verifies the other page's sprite. This test
+uses the native YooAsset API, not the production bootstrap. Offline graybox
+startup and arena instantiation have also been verified in the Windows Player;
+the commerce pages have not been visually validated in Player. Target-device
+gameplay performance and remote loading have not been verified.
+
+The explicit Windows Player build test also writes
+`PlayerBundlePotentialOverlap.txt` in the output directory. It compares
+recursive AssetDatabase dependencies of the graybox scene, all project
+`Resources` assets and preloaded assets against the actual GameContent bundle
+report, listing each matching path and its Player-side roots. Run
+`GrayboxPlayerBuildTests.BuildOfflineDevelopmentPlayer` with
+`MATH_RUN_SMOKE_DIR` set to a new absolute directory. This is a conservative
+static dependency audit, not a byte-level Player build comparison: it cannot
+prove that a listed asset was packed twice, quantify duplicated bytes, or cover
+other scenes and runtime-generated references. The current graybox audit
+identified 12 potential overlaps, principally dependencies of the sample
+Lobby and loading prefab, including fonts, status sprites and a TMP shader.
+Keep startup resources available until their actual lifetime and alternative
+loading path have been validated; do not remove them based on this list alone.
+
 ## Decisions
 
 Stage 15's optional `ResourceHotfixCodeLoader` reads DLL bytes using the same

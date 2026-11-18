@@ -7,6 +7,8 @@
     "YUIFramework.Hotfix.Sample",
     "YUIFramework.Hotfix.AotSample",
     "YUIFramework.Bootstrap",
+    "YUIFramework.Bootstrap.YooAsset",
+    "YooAsset",
     "Unity.ugui",
     "YUIFramework.Config",
     "YUIFramework.Localization",
