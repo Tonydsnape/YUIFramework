@@ -4,16 +4,408 @@ using System.Reflection;
 using Cysharp.Threading.Tasks;
 using MathRun.Gameplay;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using YUIFramework;
 using YooAsset;
+
+public sealed class GrayboxDestroyProbe : MonoBehaviour
+{
+    public Action OnDestroyed;
+    private void OnDestroy() => OnDestroyed?.Invoke();
+}
 
 public sealed class GrayboxPlayModeTests
 {
+    [UnityTest]
+    public IEnumerator MovingThroughOverlappingRampsIgnoresTheWrongFloor() => UniTask.ToCoroutine(async () =>
+    {
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(20));
+        var oldBackground = InputSystem.settings.backgroundBehavior;
+        var oldEditorInput = InputSystem.settings.editorInputBehaviorInPlayMode;
+        InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+        InputSystem.settings.editorInputBehaviorInPlayMode =
+            InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        var gamepad = InputSystem.AddDevice<Gamepad>();
+        GrayboxGameEntry entry = null;
+        try
+        {
+            await EditorSceneManager.LoadSceneAsyncInPlayMode(
+                "Assets/Scenes/MathRunGraybox.unity", new LoadSceneParameters(LoadSceneMode.Single));
+            entry = UnityEngine.Object.FindObjectOfType<GrayboxGameEntry>();
+            await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>())
+                .Timeout(TimeSpan.FromSeconds(20));
+            var map = UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>();
+            var motor = UnityEngine.Object.FindObjectOfType<PlayerMotor2D>();
+            var body = motor.GetComponent<Rigidbody2D>();
+            GameObject.Find("RampDown").transform.position = new Vector3(0, 0.65f, 0);
+            Physics2D.SyncTransforms();
+            await UniTask.Delay(TimeSpan.FromSeconds(0.1));
+            Assert.That(map.CurrentFloor, Is.Zero);
+            InputSystem.QueueStateEvent(gamepad, new GamepadState { leftStick = Vector2.up });
+            await UniTask.WaitUntil(() => map.CurrentFloor == 1).Timeout(TimeSpan.FromSeconds(3));
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
+            await UniTask.Delay(TimeSpan.FromSeconds(0.15));
+            Assert.That(map.CurrentFloor, Is.EqualTo(1), "Overlapping ramps must not bounce the player back.");
+            Assert.That(body.position.y, Is.GreaterThan(0.3f));
+        }
+        finally
+        {
+            if (entry) UnityEngine.Object.Destroy(entry.gameObject);
+            InputSystem.RemoveDevice(gamepad);
+            InputSystem.settings.backgroundBehavior = oldBackground;
+            InputSystem.settings.editorInputBehaviorInPlayMode = oldEditorInput;
+        }
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(30));
+    });
+
+    [UnityTest]
+    public IEnumerator MovingIntoCliffAndRiverCausesDeath() => UniTask.ToCoroutine(async () =>
+    {
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(20));
+        var oldBackground = InputSystem.settings.backgroundBehavior;
+        var oldEditorInput = InputSystem.settings.editorInputBehaviorInPlayMode;
+        InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+        InputSystem.settings.editorInputBehaviorInPlayMode =
+            InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+        var gamepad = InputSystem.AddDevice<Gamepad>();
+        try
+        {
+            foreach (var cause in new[] { GrayboxDeathCause.Cliff, GrayboxDeathCause.River })
+            {
+                await EditorSceneManager.LoadSceneAsyncInPlayMode(
+                    "Assets/Scenes/MathRunGraybox.unity", new LoadSceneParameters(LoadSceneMode.Single));
+                var entry = UnityEngine.Object.FindObjectOfType<GrayboxGameEntry>();
+                try
+                {
+                    await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>())
+                        .Timeout(TimeSpan.FromSeconds(20));
+                    var map = UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>();
+                    var motor = UnityEngine.Object.FindObjectOfType<PlayerMotor2D>();
+                    var body = motor.GetComponent<Rigidbody2D>();
+                    body.position = cause == GrayboxDeathCause.Cliff
+                        ? new Vector2(-3.4f, -2.5f) : new Vector2(3.5f, 2.5f);
+                    await UniTask.Delay(TimeSpan.FromSeconds(0.1));
+                    Assert.That(map.IsDead, Is.False);
+                    GrayboxDeathCause? observed = null;
+                    map.PlayerDied += value => observed = value;
+                    var start = body.position.x;
+                    InputSystem.QueueStateEvent(gamepad, new GamepadState
+                    {
+                        leftStick = cause == GrayboxDeathCause.Cliff ? Vector2.left : Vector2.right
+                    });
+                    await UniTask.WaitUntil(() => map.IsDead).Timeout(TimeSpan.FromSeconds(3));
+                    InputSystem.QueueStateEvent(gamepad, new GamepadState());
+                    Assert.That(observed, Is.EqualTo(cause));
+                    Assert.That(Mathf.Abs(body.position.x - start), Is.GreaterThan(0.1f));
+                    Assert.That(body.velocity, Is.EqualTo(Vector2.zero));
+                }
+                finally
+                {
+                    if (entry) UnityEngine.Object.Destroy(entry.gameObject);
+                }
+                await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(30));
+            }
+        }
+        finally
+        {
+            InputSystem.RemoveDevice(gamepad);
+            InputSystem.settings.backgroundBehavior = oldBackground;
+            InputSystem.settings.editorInputBehaviorInPlayMode = oldEditorInput;
+        }
+    });
+
+    [UnityTest]
+    public IEnumerator AutomaticRampsRespectFloorsBlockedTargetsAndReentry() => UniTask.ToCoroutine(async () =>
+    {
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(20));
+        await EditorSceneManager.LoadSceneAsyncInPlayMode(
+            "Assets/Scenes/MathRunGraybox.unity", new LoadSceneParameters(LoadSceneMode.Single));
+        var entry = UnityEngine.Object.FindObjectOfType<GrayboxGameEntry>();
+        try
+        {
+            await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>())
+                .Timeout(TimeSpan.FromSeconds(20));
+            var map = UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>();
+            var body = UnityEngine.Object.FindObjectOfType<PlayerMotor2D>().GetComponent<Rigidbody2D>();
+            var upper = GameObject.Find("UpperObstacle").GetComponent<Collider2D>();
+            var lower = GameObject.Find("ObstacleA").GetComponent<Collider2D>();
+            var up = GameObject.Find("Ladder").transform;
+            var down = GameObject.Find("RampDown").transform;
+            var original = upper.transform.position;
+            upper.transform.position = up.position;
+            Physics2D.SyncTransforms();
+            body.position = up.position;
+            await UniTask.Delay(TimeSpan.FromSeconds(0.15));
+            Assert.That(map.CurrentFloor, Is.Zero, "A blocked destination must not be entered.");
+            upper.transform.position = original;
+            Physics2D.SyncTransforms();
+            await UniTask.Delay(TimeSpan.FromSeconds(0.1));
+            Assert.That(map.CurrentFloor, Is.Zero, "A blocked ramp requires exiting before retry.");
+            body.position = Vector2.zero;
+            await UniTask.Delay(TimeSpan.FromSeconds(0.15));
+            body.position = up.position;
+            await UniTask.WaitUntil(() => map.CurrentFloor == 1).Timeout(TimeSpan.FromSeconds(5));
+            await UniTask.Delay(TimeSpan.FromSeconds(0.15));
+            Assert.That(map.CurrentFloor, Is.EqualTo(1), "Staying on a ramp must not retrigger it.");
+            var playerCollider = body.GetComponent<Collider2D>();
+            Assert.That(Physics2D.GetIgnoreCollision(playerCollider, lower), Is.True);
+            Assert.That(Physics2D.GetIgnoreCollision(playerCollider, upper), Is.False);
+            Assert.That(lower.GetComponent<Renderer>().enabled, Is.False);
+            Assert.That(upper.GetComponent<Renderer>().enabled, Is.True);
+            var input = body.GetComponent<PlayerInput2D>();
+            var motor = body.GetComponent<PlayerMotor2D>();
+            input.enabled = false;
+            body.position = new Vector2(0, 3.8f);
+            body.velocity = Vector2.zero;
+            motor.SetMoveInput(Vector2.right);
+            await UniTask.Delay(TimeSpan.FromSeconds(2));
+            Assert.That(body.position.x, Is.InRange(6.6f, 6.85f),
+                "The upper floor boundary must block the player.");
+            motor.SetMoveInput(Vector2.zero);
+            body.velocity = Vector2.zero;
+            input.enabled = true;
+            body.position = Vector2.zero;
+            await UniTask.Delay(TimeSpan.FromSeconds(0.15));
+            body.position = down.position;
+            await UniTask.WaitUntil(() => map.CurrentFloor == 0).Timeout(TimeSpan.FromSeconds(5));
+            Assert.That(Physics2D.GetIgnoreCollision(playerCollider, lower), Is.False);
+            Assert.That(Physics2D.GetIgnoreCollision(playerCollider, upper), Is.True);
+            body.GetComponent<PlayerInput2D>().enabled = false;
+            body.position = new Vector2(0, 3.8f);
+            body.velocity = Vector2.zero;
+            body.GetComponent<PlayerMotor2D>().SetMoveInput(Vector2.right);
+            await UniTask.Delay(TimeSpan.FromSeconds(2));
+            Assert.That(body.position.x, Is.InRange(6.6f, 6.85f),
+                "The floor boundary must block the player.");
+        }
+        finally
+        {
+            if (entry) UnityEngine.Object.Destroy(entry.gameObject);
+        }
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(30));
+    });
+
+    [UnityTest]
+    public IEnumerator PolygonRampsCanCrossMultipleConfiguredFloors() => UniTask.ToCoroutine(async () =>
+    {
+        var root = new GameObject("Configurable ramp test");
+        root.SetActive(false);
+        try
+        {
+            var camera = new GameObject("Camera").AddComponent<Camera>();
+            camera.transform.SetParent(root.transform, false);
+            var player = new GameObject("Player");
+            player.transform.SetParent(root.transform, false);
+            player.transform.localPosition = new Vector3(-4, 0, 0);
+            var body = player.AddComponent<Rigidbody2D>();
+            body.gravityScale = 0;
+            var playerCollider = player.AddComponent<CircleCollider2D>();
+            playerCollider.radius = 0.1f;
+            var input = player.AddComponent<PlayerInput2D>();
+            var inputData = new SerializedObject(input);
+            inputData.FindProperty("gameplayCamera").objectReferenceValue = camera;
+            inputData.ApplyModifiedPropertiesWithoutUndo();
+            var map = root.AddComponent<GrayboxFloorMap>();
+            var data = new SerializedObject(map);
+            data.FindProperty("player").objectReferenceValue = input;
+            data.FindProperty("playerCollider").objectReferenceValue = playerCollider;
+            var floors = data.FindProperty("floors");
+            floors.arraySize = 3;
+            var ids = new[] { 0, 7, 31 };
+            for (var i = 0; i < ids.Length; i++)
+            {
+                var floor = floors.GetArrayElementAtIndex(i);
+                floor.FindPropertyRelative("id").intValue = ids[i];
+                floor.FindPropertyRelative("obstacles").arraySize = 0;
+                floor.FindPropertyRelative("visuals").arraySize = 0;
+                floor.FindPropertyRelative("hazards").arraySize = 0;
+            }
+            var connections = data.FindProperty("connections");
+            connections.arraySize = 2;
+            for (var i = 0; i < 2; i++)
+            {
+                var area = new GameObject("Polygon ramp " + i);
+                area.transform.SetParent(root.transform, false);
+                area.transform.localPosition = new Vector3(i * 4, 0, 0);
+                var polygon = area.AddComponent<PolygonCollider2D>();
+                polygon.isTrigger = true;
+                polygon.points = new[] { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(-1, 1) };
+                var connection = connections.GetArrayElementAtIndex(i);
+                connection.FindPropertyRelative("area").objectReferenceValue = polygon;
+                connection.FindPropertyRelative("fromFloor").intValue = i == 0 ? 0 : 31;
+                connection.FindPropertyRelative("toFloor").intValue = i == 0 ? 31 : 7;
+            }
+            data.ApplyModifiedPropertiesWithoutUndo();
+            root.SetActive(true);
+            body.position = new Vector2(0.75f, 0.75f);
+            await UniTask.Delay(TimeSpan.FromSeconds(0.1));
+            Assert.That(map.CurrentFloor, Is.Zero, "A polygon's bounding box must not act as the ramp.");
+            body.position = new Vector2(-0.5f, -0.5f);
+            await UniTask.WaitUntil(() => map.CurrentFloor == 31).Timeout(TimeSpan.FromSeconds(5));
+            Assert.That(map.CurrentFloor, Is.EqualTo(31), "One ramp may cross multiple floor IDs.");
+            body.position = new Vector2(2, 0);
+            await UniTask.Delay(TimeSpan.FromSeconds(0.1));
+            body.position = new Vector2(3.5f, -0.5f);
+            await UniTask.WaitUntil(() => map.CurrentFloor == 7).Timeout(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(root);
+        }
+    });
+
+    [UnityTest]
+    public IEnumerator HazardsKillOnlyOnTheirFloorAndResetOnRestart() => UniTask.ToCoroutine(async () =>
+    {
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(20));
+        foreach (var cause in new[] { GrayboxDeathCause.Cliff, GrayboxDeathCause.River })
+        {
+            await EditorSceneManager.LoadSceneAsyncInPlayMode(
+                "Assets/Scenes/MathRunGraybox.unity", new LoadSceneParameters(LoadSceneMode.Single));
+            var entry = UnityEngine.Object.FindObjectOfType<GrayboxGameEntry>();
+            try
+            {
+                await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>())
+                    .Timeout(TimeSpan.FromSeconds(20));
+                var map = UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>();
+                var motor = UnityEngine.Object.FindObjectOfType<PlayerMotor2D>();
+                var body = motor.GetComponent<Rigidbody2D>();
+                GrayboxDeathCause? observed = null;
+                var notifications = 0;
+                map.PlayerDied += death => { observed = death; notifications++; };
+                Assert.That(map.IsDead, Is.False);
+                var otherFloorHazard = GameObject.Find("Floor1" + cause);
+                otherFloorHazard.transform.position = Vector3.zero;
+                Physics2D.SyncTransforms();
+                await UniTask.Delay(TimeSpan.FromSeconds(0.1));
+                Assert.That(map.IsDead, Is.False, "Other floors' hazards must not kill the player.");
+                var hazard = GameObject.Find("Floor0" + cause);
+                body.position = hazard.transform.position;
+                await UniTask.WaitUntil(() => map.IsDead).Timeout(TimeSpan.FromSeconds(5));
+                Assert.That(observed, Is.EqualTo(cause));
+                Assert.That(motor.enabled, Is.False);
+                Assert.That(motor.GetComponent<PlayerInput2D>().enabled, Is.False);
+                Assert.That(body.velocity, Is.EqualTo(Vector2.zero));
+                await UniTask.Delay(TimeSpan.FromSeconds(0.1));
+                Assert.That(notifications, Is.EqualTo(1));
+            }
+            finally
+            {
+                if (entry) UnityEngine.Object.Destroy(entry.gameObject);
+            }
+            await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(30));
+        }
+    });
+
+    [UnityTest]
+    public IEnumerator DestinationHazardKillsAfterAutomaticTransition() => UniTask.ToCoroutine(async () =>
+    {
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(20));
+        await EditorSceneManager.LoadSceneAsyncInPlayMode(
+            "Assets/Scenes/MathRunGraybox.unity", new LoadSceneParameters(LoadSceneMode.Single));
+        var entry = UnityEngine.Object.FindObjectOfType<GrayboxGameEntry>();
+        try
+        {
+            await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>())
+                .Timeout(TimeSpan.FromSeconds(20));
+            var map = UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>();
+            var body = UnityEngine.Object.FindObjectOfType<PlayerMotor2D>().GetComponent<Rigidbody2D>();
+            var ramp = GameObject.Find("Ladder").transform;
+            GameObject.Find("Floor1River").transform.position = ramp.position;
+            Physics2D.SyncTransforms();
+            GrayboxDeathCause? cause = null;
+            map.PlayerDied += value => cause = value;
+            body.position = ramp.position;
+            await UniTask.WaitUntil(() => map.IsDead).Timeout(TimeSpan.FromSeconds(5));
+            Assert.That(map.CurrentFloor, Is.EqualTo(1));
+            Assert.That(cause, Is.EqualTo(GrayboxDeathCause.River));
+        }
+        finally
+        {
+            if (entry) UnityEngine.Object.Destroy(entry.gameObject);
+        }
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(30));
+    });
+
+    [UnityTest]
+    public IEnumerator MountainAndStoneBlockPlayerMovement() => UniTask.ToCoroutine(async () =>
+    {
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(20));
+        await EditorSceneManager.LoadSceneAsyncInPlayMode(
+            "Assets/Scenes/MathRunGraybox.unity", new LoadSceneParameters(LoadSceneMode.Single));
+        var entry = UnityEngine.Object.FindObjectOfType<GrayboxGameEntry>();
+        try
+        {
+            await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>())
+                .Timeout(TimeSpan.FromSeconds(20));
+            var motor = UnityEngine.Object.FindObjectOfType<PlayerMotor2D>();
+            var body = motor.GetComponent<Rigidbody2D>();
+            motor.GetComponent<PlayerInput2D>().enabled = false;
+            body.position = new Vector2(-5.5f, 1);
+            motor.SetMoveInput(Vector2.right);
+            await UniTask.Delay(TimeSpan.FromSeconds(0.7));
+            Assert.That(body.position.x, Is.InRange(-4.6f, -4.4f), "Mountain must block movement.");
+            body.velocity = Vector2.zero;
+            body.position = new Vector2(0, -4.25f);
+            motor.SetMoveInput(Vector2.up);
+            await UniTask.Delay(TimeSpan.FromSeconds(0.7));
+            Assert.That(body.position.y, Is.InRange(-4.1f, -3.9f), "Stone must block movement.");
+        }
+        finally
+        {
+            if (entry) UnityEngine.Object.Destroy(entry.gameObject);
+        }
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(30));
+    });
+
+    [UnityTest]
+    public IEnumerator ArenaIsDestroyedBeforeResourceServiceShutsDown() => UniTask.ToCoroutine(async () =>
+    {
+        await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(20));
+        await EditorSceneManager.LoadSceneAsyncInPlayMode(
+            "Assets/Scenes/MathRunGraybox.unity", new LoadSceneParameters(LoadSceneMode.Single));
+        var entry = UnityEngine.Object.FindObjectOfType<GrayboxGameEntry>();
+        try
+        {
+            await UniTask.WaitUntil(() => UnityEngine.Object.FindObjectOfType<PlayerMotor2D>())
+                .Timeout(TimeSpan.FromSeconds(20));
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var lease = (IUIInstanceLease)typeof(GrayboxGameEntry).GetField("_arena", flags).GetValue(entry);
+            var composition = typeof(GrayboxGameEntry).GetField("_composition", flags).GetValue(entry);
+            var service = (IUIResourceService)composition.GetType().GetProperty("ResourceService").GetValue(composition);
+            bool? serviceWasShutdownAtDestroy = null;
+            var leasesAtDestroy = -1;
+            lease.Instance.AddComponent<GrayboxDestroyProbe>().OnDestroyed =
+                () =>
+                {
+                    var snapshot = service.GetDiagnostics();
+                    serviceWasShutdownAtDestroy = snapshot.IsShutDown;
+                    leasesAtDestroy = snapshot.TotalLeases;
+                };
+            UnityEngine.Object.Destroy(entry.gameObject);
+            await UniTask.WaitUntil(() => serviceWasShutdownAtDestroy.HasValue).Timeout(TimeSpan.FromSeconds(20));
+            Assert.That(serviceWasShutdownAtDestroy.Value, Is.False,
+                "The arena must finish destruction while its resource service is still alive.");
+            Assert.That(leasesAtDestroy, Is.GreaterThan(0),
+                "The arena prefab must stay leased through instance destruction.");
+            await UniTask.WaitUntil(() => !YooAssets.IsInitialized).Timeout(TimeSpan.FromSeconds(30));
+            var final = service.GetDiagnostics();
+            Assert.That(final.IsShutDown, Is.True);
+            Assert.That(final.TotalLeases, Is.Zero);
+            Assert.That(final.IsNativeBalanced, Is.True, final.ToString());
+        }
+        finally
+        {
+            if (entry) UnityEngine.Object.Destroy(entry.gameObject);
+        }
+    });
+
     [UnityTest]
     public IEnumerator ImmediateReentryDuringStartupWaitsForCleanup() => UniTask.ToCoroutine(async () =>
     {

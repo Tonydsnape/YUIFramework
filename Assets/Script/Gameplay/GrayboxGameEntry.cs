@@ -23,11 +23,16 @@ namespace MathRun.Gameplay
         private BootstrapRunner _runner;
         private YooAssetBootstrapComposition _composition;
         private IUIInstanceLease _arena;
+        private IUIAssetLease<GameObject> _arenaAsset;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetOwnership() => _ownership = new EntryOwnership();
 #if DEVELOPMENT_BUILD && !UNITY_EDITOR
         private StartupMeasurement _startup;
+        internal IUIInstanceLease ArenaLease => _arena;
+        internal IUIResourceService ResourceService => _composition?.ResourceService;
+        internal bool HasStarted => _runner != null;
+        internal static bool HasOwner => _ownership.Gate.CurrentCount == 0;
 
         [Serializable]
         private sealed class StartupMeasurement
@@ -160,19 +165,32 @@ namespace MathRun.Gameplay
                     {
                         try
                         {
-                            _arena?.Release();
+                            if (_arena != null)
+                            {
+                                var arenaInstance = _arena.Instance;
+                                _arena.Release();
+                                if (arenaInstance)
+                                    await UniTask.WaitUntil(() => !arenaInstance);
+                            }
                         }
                         finally
                         {
                             try
                             {
-                                if (_composition != null)
-                                    await _composition.ShutdownResourceServiceAsync();
+                                _arenaAsset?.Release();
                             }
                             finally
                             {
-                                if (_runner != null)
-                                    await _runner.ShutdownAsync();
+                                try
+                                {
+                                    if (_composition != null)
+                                        await _composition.ShutdownResourceServiceAsync();
+                                }
+                                finally
+                                {
+                                    if (_runner != null)
+                                        await _runner.ShutdownAsync();
+                                }
                             }
                         }
                     }
@@ -195,6 +213,9 @@ namespace MathRun.Gameplay
         public async UniTask EnterAsync(BootstrapReadyContext context, CancellationToken cancellationToken)
         {
             _composition = YooAssetBootstrapComposition.Create(context);
+            _arenaAsset = await _composition.ResourceService.LoadAssetAsync<GameObject>(
+                UIResourceKey.Of<GameObject>("GrayboxArena", "GameContent"),
+                cancellationToken: cancellationToken);
             _arena = await _composition.ResourceService.InstantiateAsync(
                 UIResourceKey.Of<GameObject>("GrayboxArena", "GameContent"),
                 cancellationToken: cancellationToken);
