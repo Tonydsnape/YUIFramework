@@ -11,6 +11,39 @@ using YooAsset.Editor;
 
 public sealed class GrayboxPlayerBuildTests
 {
+    [Test, Explicit("Builds the login and lobby development player; set MATH_RUN_SMOKE_DIR to a new absolute directory.")]
+    public void BuildLobbyDevelopmentPlayer()
+    {
+        var root = Environment.GetEnvironmentVariable("MATH_RUN_SMOKE_DIR");
+        if (string.IsNullOrWhiteSpace(root) || !Path.IsPathRooted(root))
+            throw new InvalidOperationException("MATH_RUN_SMOKE_DIR must be an absolute path.");
+        if (Directory.Exists(root) || File.Exists(root))
+            throw new InvalidOperationException("The output directory must not already exist.");
+        Directory.CreateDirectory(root);
+        var profile = ScriptableObject.CreateInstance<UIBuildProfile>();
+        profile.hideFlags = HideFlags.HideAndDontSave;
+        profile.Policy = UIBuildPolicy.MinimalDemo;
+        profile.Target = BuildTarget.StandaloneWindows64;
+        profile.Scenes = new[] { AssetDatabase.LoadAssetAtPath<SceneAsset>("Assets/Scenes/LoadScene.unity") };
+        profile.CheckTextContent = false;
+        profile.AuditedDemoResourcePaths = AssetDatabase.GetAllAssetPaths()
+            .Where(path => path.StartsWith("Assets/", StringComparison.Ordinal) &&
+                path.Contains("/Resources/") && !AssetDatabase.IsValidFolder(path)).ToArray();
+        UnityEditor.Build.Reporting.BuildReport result;
+        try
+        {
+            result = UIBuildGate.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { "Assets/Scenes/LoadScene.unity" },
+                locationPathName = Path.Combine(root, "MathRunLobby.exe"),
+                target = BuildTarget.StandaloneWindows64,
+                options = BuildOptions.Development
+            }, profile);
+        }
+        finally { UnityEngine.Object.DestroyImmediate(profile); }
+        Assert.That(result.summary.result, Is.EqualTo(UnityEditor.Build.Reporting.BuildResult.Succeeded));
+    }
+
     [Test]
     public void DependencyAndBundleOverlapIncludesOnlyDistinctProjectPaths()
     {

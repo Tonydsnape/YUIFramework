@@ -45,7 +45,7 @@ public sealed class LoginCoverStartupPlayModeTests
         var pointer = new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left };
         ExecuteEvents.Execute(hit, pointer, ExecuteEvents.pointerClickHandler);
         await UniTask.WaitUntil(() => !view).Timeout(TimeSpan.FromSeconds(10));
-        Assert.That(GameObject.Find("Lobby(Clone)"), Is.Not.Null);
+        Assert.That(GameObject.Find("MathRunLobby(Clone)"), Is.Not.Null);
         Assert.That(UnityEngine.Object.FindObjectsOfType<UIRoot>().Length, Is.EqualTo(1));
         Assert.That(UnityEngine.Object.FindObjectsOfType<EventSystem>().Length, Is.EqualTo(1));
     });

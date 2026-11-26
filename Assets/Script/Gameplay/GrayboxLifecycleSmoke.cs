@@ -75,6 +75,17 @@ namespace MathRun.Gameplay
             Require(first, "Graybox entry not found.");
             await UniTask.WaitUntil(() => first.ArenaLease != null);
             var arena = first.ArenaLease.Instance;
+            var combat = arena.GetComponent<GrayboxCombat>();
+            Require(combat, "Combat smoke requires the graybox combat system.");
+            await UniTask.WaitUntil(() => combat.LivingEnemies > 0);
+            var initialEnemies = combat.LivingEnemies;
+            var body = arena.GetComponentInChildren<PlayerMotor2D>().GetComponent<Rigidbody2D>();
+            var initialHealth = combat.PlayerHealth;
+            body.position = new Vector2(0, 3.1f);
+            await UniTask.WaitUntil(() => combat.PlayerHealth < initialHealth);
+            Require(!arena.GetComponent<GrayboxFloorMap>().IsDead, "Contact damage must not kill a full-health player.");
+            body.position = Vector2.zero;
+            await UniTask.WaitUntil(() => combat.LivingEnemies < initialEnemies);
             await VerifyFloorsAsync(arena);
             var map = arena.GetComponent<GrayboxFloorMap>();
             var cause = (GrayboxDeathCause?)null;

@@ -7,7 +7,8 @@ namespace MathRun.Gameplay
     public enum GrayboxDeathCause
     {
         Cliff,
-        River
+        River,
+        EnemyContact
     }
 
     public sealed class GrayboxFloorMap : MonoBehaviour
@@ -42,12 +43,14 @@ namespace MathRun.Gameplay
         [SerializeField] private Floor[] floors;
         [SerializeField] private Connection[] connections;
         private readonly Dictionary<int, Floor> _floorsById = new Dictionary<int, Floor>();
+        private readonly RaycastHit2D[] _obstacleHits = new RaycastHit2D[256];
         private PlayerMotor2D _motor;
         private bool _initialized;
         private bool _insideRamp;
 
         public int CurrentFloor { get; private set; }
         public bool IsDead { get; private set; }
+        public Collider2D PlayerCollider => playerCollider;
         public event Action<int> FloorChanged;
         public event Action<GrayboxDeathCause> PlayerDied;
 
@@ -78,7 +81,7 @@ namespace MathRun.Gameplay
                         throw new InvalidOperationException("Floor visuals must be present and unique.");
                 foreach (var hazard in floor.hazards)
                     if (hazard == null || !ValidArea(hazard.area) || !areas.Add(hazard.area) ||
-                        !Enum.IsDefined(typeof(GrayboxDeathCause), hazard.cause))
+                        (hazard.cause != GrayboxDeathCause.Cliff && hazard.cause != GrayboxDeathCause.River))
                         throw new InvalidOperationException("Floor hazard is not configured.");
             }
             if (!_floorsById.ContainsKey(startingFloor))
@@ -143,13 +146,7 @@ namespace MathRun.Gameplay
             foreach (var hazard in _floorsById[CurrentFloor].hazards)
             {
                 if (!Overlaps(hazard.area)) continue;
-                IsDead = true;
-                player.enabled = false;
-                _motor.enabled = false;
-                var sprite = player.GetComponent<SpriteRenderer>();
-                if (sprite) sprite.color = Color.red;
-                PlayerDied?.Invoke(hazard.cause);
-                Debug.Log("[MathRun] Graybox player died: " + hazard.cause);
+                KillPlayer(hazard.cause);
                 return true;
             }
             return false;
@@ -161,6 +158,71 @@ namespace MathRun.Gameplay
             if (!distance.isValid)
                 throw new InvalidOperationException("Cannot check a floor collider.");
             return distance.isOverlapped;
+        }
+
+        public bool HasFloor(int floorId) => _floorsById.ContainsKey(floorId);
+
+        public void KillPlayer(GrayboxDeathCause cause)
+        {
+            if (IsDead) return;
+            if (!Enum.IsDefined(typeof(GrayboxDeathCause), cause))
+                throw new ArgumentOutOfRangeException(nameof(cause));
+            IsDead = true;
+            player.enabled = false;
+            _motor.enabled = false;
+            var sprite = player.GetComponent<SpriteRenderer>();
+            if (sprite) sprite.color = Color.red;
+            PlayerDied?.Invoke(cause);
+            Debug.Log("[MathRun] Graybox player died: " + cause);
+        }
+
+        public bool IsNavigationPositionClear(int floorId, Vector2 position, float radius)
+        {
+            if (!_floorsById.TryGetValue(floorId, out var floor))
+                throw new ArgumentOutOfRangeException(nameof(floorId));
+            foreach (var obstacle in floor.obstacles)
+                if ((obstacle.ClosestPoint(position) - position).sqrMagnitude <= radius * radius) return false;
+            foreach (var hazard in floor.hazards)
+                if ((hazard.area.ClosestPoint(position) - position).sqrMagnitude <= radius * radius) return false;
+            return true;
+        }
+
+        public bool IsNavigationPathClear(int floorId, Vector2 origin, Vector2 target, float radius)
+        {
+            if (!_floorsById.TryGetValue(floorId, out var floor))
+                throw new ArgumentOutOfRangeException(nameof(floorId));
+            var delta = target - origin;
+            var distance = delta.magnitude;
+            if (distance <= 0.00001f) return IsNavigationPositionClear(floorId, origin, radius);
+            var filter = new ContactFilter2D { useTriggers = true };
+            var count = Physics2D.CircleCast(origin, radius, delta / distance, filter, _obstacleHits, distance);
+            if (count == _obstacleHits.Length)
+                throw new InvalidOperationException("Graybox navigation query capacity exceeded.");
+            for (var i = 0; i < count; i++)
+            {
+                foreach (var obstacle in floor.obstacles)
+                    if (_obstacleHits[i].collider == obstacle) return false;
+                foreach (var hazard in floor.hazards)
+                    if (_obstacleHits[i].collider == hazard.area) return false;
+            }
+            return true;
+        }
+
+        public float ObstacleDistance(int floorId, Vector2 origin, float radius, Vector2 direction, float distance)
+        {
+            if (!_floorsById.TryGetValue(floorId, out var floor))
+                throw new ArgumentOutOfRangeException(nameof(floorId));
+            if (distance <= 0f) return 0f;
+            var filter = new ContactFilter2D { useTriggers = false };
+            var count = Physics2D.CircleCast(origin, radius, direction, filter, _obstacleHits, distance);
+            if (count == _obstacleHits.Length)
+                throw new InvalidOperationException("Graybox obstacle query capacity exceeded.");
+            var nearest = distance;
+            for (var i = 0; i < count; i++)
+                foreach (var obstacle in floor.obstacles)
+                    if (_obstacleHits[i].collider == obstacle)
+                        nearest = Mathf.Min(nearest, _obstacleHits[i].distance);
+            return nearest;
         }
 
         private void ApplyFloor()

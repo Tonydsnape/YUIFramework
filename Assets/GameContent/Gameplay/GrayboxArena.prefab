@@ -28,7 +28,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 0, y: -3, z: 0}
-  m_LocalScale: {x: 4, y: 1, z: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 5140262337295626505}
@@ -79,7 +79,7 @@ SpriteRenderer:
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 1
-  m_Size: {x: 1, y: 1}
+  m_Size: {x: 4, y: 1}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
@@ -128,7 +128,7 @@ BoxCollider2D:
     adaptiveTiling: 0
   m_AutoTiling: 0
   serializedVersion: 2
-  m_Size: {x: 1, y: 1}
+  m_Size: {x: 4, y: 1}
   m_EdgeRadius: 0
 --- !u!1 &665758056759823716
 GameObject:
@@ -835,7 +835,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: -3, y: 1, z: 0}
-  m_LocalScale: {x: 2, y: 1, z: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 5140262337295626505}
@@ -886,7 +886,7 @@ SpriteRenderer:
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 1
-  m_Size: {x: 1, y: 1}
+  m_Size: {x: 2, y: 1}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
@@ -935,7 +935,7 @@ BoxCollider2D:
     adaptiveTiling: 0
   m_AutoTiling: 0
   serializedVersion: 2
-  m_Size: {x: 1, y: 1}
+  m_Size: {x: 2, y: 1}
   m_EdgeRadius: 0
 --- !u!1 &3737494032648279945
 GameObject:
@@ -947,6 +947,7 @@ GameObject:
   m_Component:
   - component: {fileID: 5140262337295626505}
   - component: {fileID: 4798053052987872767}
+  - component: {fileID: 112233445566778899}
   m_Layer: 0
   m_Name: GrayboxArena
   m_TagString: Untagged
@@ -1059,6 +1060,55 @@ MonoBehaviour:
   - area: {fileID: 1709121807937573464}
     fromFloor: 1
     toFloor: 0
+--- !u!114 &112233445566778899
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3737494032648279945}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3c645b18fc904125a50f629d07e6b945, type: 3}
+  m_Name:
+  m_EditorClassIdentifier:
+  map: {fileID: 4798053052987872767}
+  player: {fileID: 4588258131555584381}
+  enemySprite: {fileID: 10913, guid: 0000000000000000f000000000000000, type: 0}
+  level: 1
+  projectileRadius:
+    baseValue: 0.12
+    perLevel: 0.01
+  projectileSpeed:
+    baseValue: 8
+    perLevel: 0.5
+  projectileDamage:
+    baseValue: 10
+    perLevel: 2
+  fireInterval: 0.5
+  projectileLifetime: 3
+  projectileCapacity: 64
+  enemyRadius: 0.35
+  enemySpeed: 0.5
+  enemyHealth: 30
+  enemyContactDamage: 10
+  playerMaxHealth: 100
+  contactDamageInterval: 1
+  navigationOrigin: {x: -7.5, y: -5}
+  navigationSize: {x: 15, y: 10}
+  navigationCellSize: 0.5
+  repathInterval: 0.75
+  enemySpawns:
+  - position: {x: 0, y: 3.5}
+    floor: 0
+  - position: {x: -4, y: 3}
+    floor: 0
+  - position: {x: 4, y: -2}
+    floor: 0
+  - position: {x: 5, y: -2}
+    floor: 0
+  - position: {x: 4.5, y: -3}
+    floor: 0
 --- !u!1 &4082689847596588746
 GameObject:
   m_ObjectHideFlags: 0
@@ -2472,7 +2522,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
   m_LocalPosition: {x: 3, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 4, z: 1}
+  m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 5140262337295626505}
@@ -2523,7 +2573,7 @@ SpriteRenderer:
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 1
-  m_Size: {x: 1, y: 1}
+  m_Size: {x: 1, y: 4}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
@@ -2572,7 +2622,7 @@ BoxCollider2D:
     adaptiveTiling: 0
   m_AutoTiling: 0
   serializedVersion: 2
-  m_Size: {x: 1, y: 1}
+  m_Size: {x: 1, y: 4}
   m_EdgeRadius: 0
 --- !u!1 &7276607898116157035
 GameObject:

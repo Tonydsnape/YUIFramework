@@ -1,5 +1,5 @@
 {
   "name": "YUIFramework.Game",
-  "references": ["YUIFramework.Runtime", "YUIFramework.Bootstrap", "YUIFramework.Bootstrap.YooAsset", "UniTask", "Unity.ugui", "Unity.TextMeshPro", "Unity.InputSystem"],
+  "references": ["YUIFramework.Runtime", "YUIFramework.Config", "YUIFramework.Bootstrap", "YUIFramework.Bootstrap.YooAsset", "UniTask", "Unity.ugui", "Unity.TextMeshPro", "Unity.InputSystem", "Unity.Newtonsoft.Json"],
   "autoReferenced": true
 }

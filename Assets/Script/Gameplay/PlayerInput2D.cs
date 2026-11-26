@@ -49,6 +49,8 @@ namespace MathRun.Gameplay
             _skill.performed += OnSkill;
             _dodge.performed += OnDodge;
             _interact.performed += OnInteract;
+            GameSettings.Changed += ApplyBindings;
+            ApplyBindings();
         }
 
         private static InputAction Button(string name, string keyboardOrMouse, string gamepad)
@@ -95,6 +97,7 @@ namespace MathRun.Gameplay
         private void OnDestroy()
         {
             if (_move == null) return;
+            GameSettings.Changed -= ApplyBindings;
             _skill.performed -= OnSkill;
             _dodge.performed -= OnDodge;
             _interact.performed -= OnInteract;
@@ -105,6 +108,15 @@ namespace MathRun.Gameplay
             _skill.Dispose();
             _dodge.Dispose();
             _interact.Dispose();
+        }
+
+        private void ApplyBindings()
+        {
+            for (var i = 0; i < 4; i++)
+                _move.ApplyBindingOverride(i + 1, "<Keyboard>/" + GameSettings.Binding(i));
+            _skill.ApplyBindingOverride(0, "<Keyboard>/" + GameSettings.Binding(4));
+            _dodge.ApplyBindingOverride(0, "<Keyboard>/" + GameSettings.Binding(5));
+            _interact.ApplyBindingOverride(0, "<Keyboard>/" + GameSettings.Binding(6));
         }
 
         private void SetActionsEnabled(bool value)

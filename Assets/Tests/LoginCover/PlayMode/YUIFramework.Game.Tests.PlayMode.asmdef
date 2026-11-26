@@ -1,6 +1,6 @@
 {
   "name": "YUIFramework.Game.Tests.PlayMode",
-  "references": ["YUIFramework.Game", "YUIFramework.Game.Editor", "YUIFramework.Runtime", "UniTask", "Unity.ugui", "Unity.TextMeshPro", "Unity.InputSystem", "YooAsset"],
+  "references": ["YUIFramework.Game", "YUIFramework.Game.Editor", "YUIFramework.Runtime", "YUIFramework.Config", "UniTask", "Unity.ugui", "Unity.TextMeshPro", "Unity.InputSystem", "YooAsset"],
   "includePlatforms": [],
   "defineConstraints": ["UNITY_EDITOR"],
   "autoReferenced": false,

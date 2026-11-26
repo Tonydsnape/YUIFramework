@@ -1,0 +1,14 @@
+{
+  "1": {
+    "1": { "shape": "Circle", "name": "圆形", "lobbyName": "cricle", "description": "平衡型基础角色。", "skillTreeId": "circle", "skillDescription": "技能树尚未配置。", "maxHealth": 100, "attackCooldown": 0.5, "attack": 10, "defense": 0, "criticalRate": 0.05, "criticalDamage": 1.5, "moveSpeed": 5 },
+    "2": { "shape": "Circle", "name": "圆形", "lobbyName": "cricle", "description": "平衡型基础角色。", "skillTreeId": "circle", "skillDescription": "技能树尚未配置。", "maxHealth": 110, "attackCooldown": 0.5, "attack": 12, "defense": 1, "criticalRate": 0.05, "criticalDamage": 1.5, "moveSpeed": 5 }
+  },
+  "2": {
+    "1": { "shape": "Rectangle", "name": "矩形", "lobbyName": "rectangle", "description": "基础矩形角色。", "skillTreeId": "rectangle", "skillDescription": "技能树尚未配置。", "maxHealth": 100, "attackCooldown": 0.5, "attack": 10, "defense": 0, "criticalRate": 0.05, "criticalDamage": 1.5, "moveSpeed": 5 },
+    "2": { "shape": "Rectangle", "name": "矩形", "lobbyName": "rectangle", "description": "基础矩形角色。", "skillTreeId": "rectangle", "skillDescription": "技能树尚未配置。", "maxHealth": 110, "attackCooldown": 0.5, "attack": 12, "defense": 1, "criticalRate": 0.05, "criticalDamage": 1.5, "moveSpeed": 5 }
+  },
+  "3": {
+    "1": { "shape": "Triangle", "name": "三角形", "lobbyName": "triangle", "description": "基础三角形角色。", "skillTreeId": "triangle", "skillDescription": "技能树尚未配置。", "maxHealth": 100, "attackCooldown": 0.5, "attack": 10, "defense": 0, "criticalRate": 0.05, "criticalDamage": 1.5, "moveSpeed": 5 },
+    "2": { "shape": "Triangle", "name": "三角形", "lobbyName": "triangle", "description": "基础三角形角色。", "skillTreeId": "triangle", "skillDescription": "技能树尚未配置。", "maxHealth": 110, "attackCooldown": 0.5, "attack": 12, "defense": 1, "criticalRate": 0.05, "criticalDamage": 1.5, "moveSpeed": 5 }
+  }
+}

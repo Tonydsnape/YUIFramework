@@ -50,14 +50,25 @@ namespace MathRun.Gameplay
         {
 #if DEVELOPMENT_BUILD && !UNITY_EDITOR
             var args = Environment.GetCommandLineArgs();
+            var measurementModes = (Array.IndexOf(args, "-mathrun-startup-benchmark") >= 0 ? 1 : 0) +
+                (Array.IndexOf(args, "-mathrun-benchmark") >= 0 ? 1 : 0) +
+                (Array.IndexOf(args, "-mathrun-crowd-benchmark") >= 0 ? 1 : 0) +
+                (Array.IndexOf(args, "-mathrun-lifecycle-smoke") >= 0 ? 1 : 0);
+            if (measurementModes > 1)
+            {
+                Debug.LogError("Benchmark and lifecycle smoke modes must run separately.");
+                Application.Quit(1);
+                return;
+            }
+            if (Array.IndexOf(args, "-mathrun-crowd-combat") >= 0 &&
+                Array.IndexOf(args, "-mathrun-crowd-benchmark") < 0)
+            {
+                Debug.LogError("The crowd combat workload requires -mathrun-crowd-benchmark.");
+                Application.Quit(1);
+                return;
+            }
             if (Array.IndexOf(args, "-mathrun-startup-benchmark") >= 0)
             {
-                if (Array.IndexOf(args, "-mathrun-benchmark") >= 0)
-                {
-                    Debug.LogError("Startup and synthetic benchmarks must run separately.");
-                    Application.Quit(1);
-                    return;
-                }
                 var allocated = Profiler.GetTotalAllocatedMemoryLong();
                 _startup = new StartupMeasurement
                 {
@@ -141,8 +152,11 @@ namespace MathRun.Gameplay
                         _startup.peakSampledAllocatedBytes, _startup.readyAllocatedBytes);
                     _startup.readyFrame = Time.frameCount;
                 }
-                if (Array.IndexOf(Environment.GetCommandLineArgs(), "-mathrun-benchmark") >= 0)
+                var args = Environment.GetCommandLineArgs();
+                if (Array.IndexOf(args, "-mathrun-benchmark") >= 0)
                     GrayboxSyntheticBenchmark.StartOn(_arena.Instance);
+                if (Array.IndexOf(args, "-mathrun-crowd-benchmark") >= 0)
+                    GrayboxCrowdBenchmark.StartOn(_arena.Instance);
 #endif
                 await UniTask.WaitUntilCanceled(cancellationToken);
             }
