@@ -48,6 +48,8 @@ public sealed class GameBootstrap : MonoBehaviour
                 await CharacterSmokeAsync(cover, cancellationToken);
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-mathrun-settings-smoke") >= 0)
                 await SettingsSmokeAsync(cover, cancellationToken);
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-mathrun-level-smoke") >= 0)
+                await LevelSmokeAsync(cover, cancellationToken);
 #endif
             await UniTask.WaitUntilCanceled(cancellationToken);
         }
@@ -62,6 +64,88 @@ public sealed class GameBootstrap : MonoBehaviour
     }
 
 #if DEVELOPMENT_BUILD && !UNITY_EDITOR
+    private async UniTask LevelSmokeAsync(LoginCoverPageContext cover, CancellationToken token)
+    {
+        try
+        {
+            Application.runInBackground = true;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            await cover.EnterAsync(token);
+            var lobby = _ui.Navigator.CurrentPage.ViewObject.transform.Find("Background/SafeArea");
+            lobby.Find("Start").GetComponent<Button>().onClick.Invoke();
+            await UniTask.WaitUntil(() => _ui.Navigator.CurrentPageType == typeof(LevelPageContext), cancellationToken: token)
+                .Timeout(TimeSpan.FromSeconds(10));
+            var safe = _ui.Navigator.CurrentPage.ViewObject.transform.Find("SafeArea");
+            MathRun.Gameplay.GrayboxCombat combat = null;
+            await UniTask.WaitUntil(() =>
+            {
+                combat = UnityEngine.Object.FindObjectOfType<MathRun.Gameplay.GrayboxCombat>();
+                return combat && combat.LivingEnemies == 20;
+            }, cancellationToken: token).Timeout(TimeSpan.FromSeconds(10));
+            if (combat.PlayerHealth != 10) throw new InvalidOperationException("First-level health is incorrect.");
+            var screenshot = Environment.GetEnvironmentVariable("MATH_RUN_LEVEL_SCREENSHOT");
+            if (!string.IsNullOrEmpty(screenshot))
+            {
+                if (!System.IO.Path.IsPathRooted(screenshot) || System.IO.File.Exists(screenshot))
+                    throw new InvalidOperationException("Level screenshot must be a new absolute file path.");
+                await UniTask.NextFrame(token);
+                ScreenCapture.CaptureScreenshot(screenshot);
+                await UniTask.WaitUntil(() => System.IO.File.Exists(screenshot), cancellationToken: token)
+                    .Timeout(TimeSpan.FromSeconds(10));
+            }
+            var frames = new System.Collections.Generic.List<float>();
+            var combatTimes = new System.Collections.Generic.List<double>();
+            using var recorder = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Scripts,
+                "MathRun.CrowdCombat", 1, Unity.Profiling.ProfilerRecorderOptions.Default |
+                Unity.Profiling.ProfilerRecorderOptions.SumAllSamplesInFrame);
+            var initialEnemies = combat.LivingEnemies;
+            var started = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - started < 3f && combat && !combat.GetComponent<MathRun.Gameplay.GrayboxFloorMap>().IsDead)
+            {
+                await UniTask.NextFrame(token);
+                frames.Add(Time.unscaledDeltaTime * 1000f);
+                if (recorder.Valid && recorder.Count > 0 && recorder.GetSample(recorder.Count - 1).Count > 0)
+                    combatTimes.Add(recorder.LastValue / 1000000.0);
+            }
+            frames.Sort();
+            combatTimes.Sort();
+            if (frames.Count == 0) throw new InvalidOperationException("No level frames were sampled.");
+            Debug.Log($"[MathRun] Level performance: frames={frames.Count}, frameP95Ms={frames[(int)(frames.Count * .95f)]}, " +
+                $"combatSamples={combatTimes.Count}, combatP95Ms={(combatTimes.Count > 0 ? combatTimes[(int)(combatTimes.Count * .95f)] : -1)}, " +
+                $"initialEnemies={initialEnemies}, remainingEnemies={combat.LivingEnemies}, resolution={Screen.width}x{Screen.height}.");
+            combat.GetComponent<MathRun.Gameplay.GrayboxFloorMap>().KillPlayer(MathRun.Gameplay.GrayboxDeathCause.Cliff);
+            if (!safe.Find("Result").gameObject.activeSelf) throw new InvalidOperationException("Defeat popup did not appear.");
+            var resultScreenshot = Environment.GetEnvironmentVariable("MATH_RUN_RESULT_SCREENSHOT");
+            if (!string.IsNullOrEmpty(resultScreenshot))
+            {
+                if (!System.IO.Path.IsPathRooted(resultScreenshot) || System.IO.File.Exists(resultScreenshot))
+                    throw new InvalidOperationException("Result screenshot must be a new absolute file path.");
+                await UniTask.NextFrame(token);
+                ScreenCapture.CaptureScreenshot(resultScreenshot);
+                await UniTask.WaitUntil(() => System.IO.File.Exists(resultScreenshot), cancellationToken: token)
+                    .Timeout(TimeSpan.FromSeconds(10));
+            }
+            safe.Find("Result/Retry").GetComponent<Button>().onClick.Invoke();
+            await UniTask.WaitUntil(() =>
+            {
+                combat = UnityEngine.Object.FindObjectOfType<MathRun.Gameplay.GrayboxCombat>();
+                return combat && combat.LivingEnemies == 20 && !safe.Find("Result").gameObject.activeSelf;
+            }, cancellationToken: token).Timeout(TimeSpan.FromSeconds(10));
+            combat.GetComponent<MathRun.Gameplay.GrayboxFloorMap>().KillPlayer(MathRun.Gameplay.GrayboxDeathCause.River);
+            safe.Find("Result/Lobby").GetComponent<Button>().onClick.Invoke();
+            await UniTask.WaitUntil(() => _ui.Navigator.CurrentPageType == typeof(MainMenuPageContext), cancellationToken: token)
+                .Timeout(TimeSpan.FromSeconds(10));
+            Debug.Log("[MathRun] Level smoke: passed.");
+            Application.Quit(0);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogException(exception);
+            Application.Quit(1);
+        }
+    }
+
     private async UniTask SettingsSmokeAsync(LoginCoverPageContext cover, CancellationToken token)
     {
         var oldWidth = Screen.width;
@@ -207,6 +291,13 @@ public sealed class GameBootstrap : MonoBehaviour
         ui.Register<SettingsPageContext>(new UIConfig
         {
             Id = "SettingsPage",
+            PrefabKey = SettingsPrefabKey,
+            Layer = UILayer.Normal,
+            FullScreen = true
+        });
+        ui.Register<LevelPageContext>(new UIConfig
+        {
+            Id = "LevelPage",
             PrefabKey = SettingsPrefabKey,
             Layer = UILayer.Normal,
             FullScreen = true

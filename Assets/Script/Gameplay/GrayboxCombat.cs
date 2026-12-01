@@ -71,6 +71,8 @@ namespace MathRun.Gameplay
             public float stalledTime;
             public float escapeTime;
             public Vector2 escapeDirection;
+            public float attackCooldown;
+            public CircleCollider2D collider;
         }
 
         private struct Projectile
@@ -108,6 +110,7 @@ namespace MathRun.Gameplay
 
         private Enemy[] _enemies;
         private Projectile[] _projectiles;
+        private ScatterShotPattern _scatter;
         private Texture2D _bulletTexture;
         private Sprite _bulletSprite;
         private float _cooldown;
@@ -121,14 +124,19 @@ namespace MathRun.Gameplay
         private int _crowdOrder;
         private float _contactCooldown;
         private Transform _healthFill;
+        private LevelDefinition _levelDefinition;
+        private bool _finished;
 
         public int LivingEnemies { get; private set; }
         public int ActiveProjectiles { get; private set; }
         public int FlowRebuilds { get; private set; }
         public float PlayerHealth { get; private set; }
+        public int ScatterRank => _scatter.Rank;
+        public bool TryUpgradeScatter() => !_finished && _scatter.TryUpgrade();
         public event Action<Vector2, Vector2> ProjectileFired;
         public event Action EnemyKilled;
         public event Action<float, float> PlayerHealthChanged;
+        public event Action<Vector2> EnemyAttacked;
 #if DEVELOPMENT_BUILD && !UNITY_EDITOR
         internal int BenchmarkEnemyHits { get; private set; }
         internal int BenchmarkObstacleHits { get; private set; }
@@ -151,7 +159,7 @@ namespace MathRun.Gameplay
             _playerCollider = map.PlayerCollider as CircleCollider2D;
             if (!_playerCollider || _playerCollider.transform != player)
                 throw new InvalidOperationException("Graybox combat requires the player's circle collider.");
-            _flowField = new GrayboxFlowField(map, navigationOrigin, navigationSize, navigationCellSize);
+            if (_flowField == null) _flowField = new GrayboxFlowField(map, navigationOrigin, navigationSize, navigationCellSize);
             _crowd = new GrayboxCrowdGrid(enemySpawns.Length, enemyRadius * 2f);
             PlayerHealth = playerMaxHealth;
             CreateHealthBar();
@@ -181,9 +189,16 @@ namespace MathRun.Gameplay
                 _enemies[i] = new Enemy { position = enemySpawns[i].position, floor = enemySpawns[i].floor,
                     health = new CombatHealth { value = enemyHealth }, alive = true, view = view };
                 view.transform.position = _enemies[i].position;
+                if (_levelDefinition != null)
+                {
+                    var collider = view.gameObject.AddComponent<CircleCollider2D>();
+                    collider.radius = enemySprite.bounds.size.x * .5f;
+                    _enemies[i].collider = collider;
+                }
             }
             LivingEnemies = _enemies.Length;
-            _projectiles = new Projectile[projectileCapacity];
+            // Reserve at least one complete volley, even at the highest supported rank.
+            _projectiles = new Projectile[Math.Max(projectileCapacity, 1 + 2 * _scatter.MaxRank)];
             for (var i = 0; i < _projectiles.Length; i++)
             {
                 _projectiles[i].view = CreateView("Projectile", _bulletSprite, Color.yellow, 1f);
@@ -194,6 +209,71 @@ namespace MathRun.Gameplay
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
         private static bool Positive(float value) => Finite(value) && value > 0f;
         private static bool NonNegative(float value) => Finite(value) && value >= 0f;
+
+        public void ConfigureLevel(LevelDefinition definition)
+        {
+            if (definition == null) throw new ArgumentNullException(nameof(definition));
+            if (_enemies != null || _levelDefinition != null)
+                throw new InvalidOperationException("Combat has already been configured.");
+            _levelDefinition = definition;
+            playerMaxHealth = definition.PlayerHealth;
+            enemyHealth = definition.EnemyHealth;
+            enemyContactDamage = definition.EnemyDamage;
+            contactDamageInterval = definition.EnemyAttackInterval;
+            projectileDamage = new LinearCombatValue { baseValue = definition.ProjectileDamage, perLevel = 0 };
+            _scatter = definition.StartingScatter;
+            if (!map || !player || !(map.PlayerCollider is CircleCollider2D))
+                throw new InvalidOperationException("Level requires an initialized map and a player circle collider.");
+            _flowField = new GrayboxFlowField(map, navigationOrigin, navigationSize, navigationCellSize);
+            GenerateLevelSpawns();
+        }
+
+        private void GenerateLevelSpawns()
+        {
+            var camera = GetComponentInChildren<Camera>();
+            if (!camera || !camera.orthographic)
+                throw new InvalidOperationException("Level spawns require an orthographic gameplay camera.");
+            var pixelsToWorld = camera.orthographicSize * 2f / 1080f;
+            var min = _levelDefinition.SpawnMinPixels * pixelsToWorld;
+            var max = _levelDefinition.SpawnMaxPixels * pixelsToWorld;
+            var center = (Vector2)player.position;
+            var floor = map.CurrentFloor;
+            enemySpawns = new EnemySpawn[_levelDefinition.EnemyCount];
+            Physics2D.SyncTransforms();
+            _flowField.Rebuild(floor, center, enemyRadius + .005f);
+            var count = 0;
+            for (var attempt = 0; attempt < 100000 && count < enemySpawns.Length; attempt++)
+            {
+                var angle = UnityEngine.Random.value * Mathf.PI * 2f;
+                var distance = Mathf.Sqrt(UnityEngine.Random.Range(min * min, max * max));
+                var position = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
+                if (position.x < navigationOrigin.x || position.y < navigationOrigin.y ||
+                    position.x >= navigationOrigin.x + navigationSize.x || position.y >= navigationOrigin.y + navigationSize.y ||
+                    !map.IsNavigationPositionClear(floor, position, enemyRadius + .005f)) continue;
+                if (!map.IsNavigationPathClear(floor, position, center, enemyRadius + .005f) &&
+                    !_flowField.TryGetWaypoint(floor, position, enemyRadius + .005f, out _)) continue;
+                var occupied = false;
+                for (var i = 0; i < count; i++)
+                    if ((position - enemySpawns[i].position).sqrMagnitude < enemyRadius * enemyRadius * 4.01f)
+                    { occupied = true; break; }
+                if (occupied) continue;
+                enemySpawns[count++] = new EnemySpawn { position = position, floor = floor };
+            }
+            if (count != enemySpawns.Length)
+                throw new InvalidOperationException($"Could only place {count}/{enemySpawns.Length} enemies at the configured distance.");
+        }
+
+        public void StopCombat()
+        {
+            _finished = true;
+            if (player)
+            {
+                var input = player.GetComponent<PlayerInput2D>();
+                var motor = player.GetComponent<PlayerMotor2D>();
+                if (input) input.enabled = false;
+                if (motor) motor.enabled = false;
+            }
+        }
 
         private SpriteRenderer CreateView(string name, Sprite sprite, Color color, float diameter)
         {
@@ -243,7 +323,7 @@ namespace MathRun.Gameplay
 
         private void FixedUpdate()
         {
-            if (_enemies == null || map.IsDead) return;
+            if (_enemies == null || map.IsDead || _finished) return;
             using (CombatMarker.Auto()) TickCombat();
         }
 
@@ -267,10 +347,28 @@ namespace MathRun.Gameplay
                 ref var enemy = ref _enemies[i];
                 if (!enemy.alive) continue;
                 enemy.view.enabled = enemy.floor == floor;
+                if (enemy.collider) enemy.collider.enabled = enemy.floor == floor;
                 if (enemy.floor == floor)
                 {
                     var previous = enemy.position;
-                    MoveEnemy(i, ref enemy, playerPosition, dt);
+                    var attackRange = _levelDefinition == null ? 0f :
+                        enemyRadius + playerRadius + _levelDefinition.EnemyAttackReach;
+                    var withinReach = _levelDefinition != null &&
+                        (enemy.position - playerCenter).sqrMagnitude <= attackRange * attackRange &&
+                        map.IsNavigationPathClear(floor, enemy.position, playerCenter, .01f);
+                    if (!withinReach)
+                        MoveEnemy(i, ref enemy, playerPosition, dt);
+                    if (_levelDefinition != null)
+                    {
+                        var delta = enemy.position - playerCenter;
+                        var minimum = enemyRadius + playerRadius + .01f;
+                        if (delta.sqrMagnitude < minimum * minimum)
+                        {
+                            var direction = delta.sqrMagnitude > .000001f ? delta : previous - playerCenter;
+                            enemy.position = playerCenter +
+                                (direction.sqrMagnitude > .000001f ? direction.normalized : Vector2.right) * minimum;
+                        }
+                    }
                     _crowd.Move(i, enemy.position);
                     enemy.view.transform.position = enemy.position;
                     var displacement = enemy.position - previous;
@@ -278,11 +376,18 @@ namespace MathRun.Gameplay
                     var contact = distance > 0f
                         ? CircleIntersection(previous, displacement / distance, playerCenter, enemyRadius + playerRadius) <= distance
                         : (previous - playerCenter).sqrMagnitude <= (enemyRadius + playerRadius) * (enemyRadius + playerRadius);
-                    if (contact && _contactCooldown <= 0f)
+                    enemy.attackCooldown -= dt;
+                    var inRange = _levelDefinition == null ? contact :
+                        (enemy.position - playerCenter).sqrMagnitude <= (attackRange + .01f) * (attackRange + .01f) &&
+                        map.IsNavigationPathClear(floor, enemy.position, playerCenter, .01f);
+                    var canAttack = _levelDefinition == null ? _contactCooldown <= 0f : enemy.attackCooldown <= 0f;
+                    if (inRange && canAttack)
                     {
                         PlayerHealth = Mathf.Max(0f, PlayerHealth - enemyContactDamage);
                         UpdateHealthBar();
                         _contactCooldown = contactDamageInterval;
+                        enemy.attackCooldown = contactDamageInterval;
+                        EnemyAttacked?.Invoke(enemy.position);
                         PlayerHealthChanged?.Invoke(PlayerHealth, playerMaxHealth);
                         if (PlayerHealth <= 0f)
                         {
@@ -325,10 +430,13 @@ namespace MathRun.Gameplay
                     {
                         _enemies[hitIndex].alive = false;
                         _enemies[hitIndex].view.enabled = false;
+                        if (_enemies[hitIndex].collider) _enemies[hitIndex].collider.enabled = false;
                         LivingEnemies--;
+                        ReleaseProjectile(i);
                         EnemyKilled?.Invoke();
+                        if (_finished) return;
                     }
-                    ReleaseProjectile(i);
+                    else ReleaseProjectile(i);
                 }
                 else if (obstacleDistance < distance)
                 {
@@ -349,6 +457,17 @@ namespace MathRun.Gameplay
 
             _cooldown -= dt;
             if (_cooldown > 0f) return;
+            var pattern = _scatter;
+            var shotCount = pattern.ShotCount;
+            if (_projectiles.Length - ActiveProjectiles < shotCount)
+            {
+                if (!_poolWarning)
+                {
+                    Debug.LogWarning("[MathRun] Projectile pool full; waiting for a complete volley.");
+                    _poolWarning = true;
+                }
+                return;
+            }
             var nearest = -1;
             var nearestDistance = float.PositiveInfinity;
             var nearestVisible = -1;
@@ -372,14 +491,19 @@ namespace MathRun.Gameplay
             if (nearest < 0) return;
             var aim = _enemies[nearest].position - playerPosition;
             if (aim.sqrMagnitude < 0.000001f) aim = Vector2.right;
-            for (var i = 0; i < _projectiles.Length; i++)
+            var mainVelocity = aim.normalized * projectileSpeed.AtLevel(level);
+            var damage = projectileDamage.AtLevel(level);
+            var shot = 0;
+            _poolWarning = false;
+            _cooldown = fireInterval;
+            for (var i = 0; i < _projectiles.Length && shot < shotCount; i++)
             {
                 if (_projectiles[i].active) continue;
                 ref var bullet = ref _projectiles[i];
                 bullet.motion.position = playerPosition;
-                bullet.motion.velocity = aim.normalized * projectileSpeed.AtLevel(level);
+                bullet.motion.velocity = pattern.Velocity(mainVelocity, shot++);
                 bullet.radius = radius;
-                bullet.damage.value = projectileDamage.AtLevel(level);
+                bullet.damage.value = damage;
                 bullet.lifetime.remaining = projectileLifetime;
                 bullet.floor = floor;
                 bullet.active = true;
@@ -387,15 +511,7 @@ namespace MathRun.Gameplay
                 bullet.view.transform.localScale = Vector3.one * (bullet.radius * 2f / _bulletSprite.bounds.size.x);
                 bullet.view.enabled = true;
                 ActiveProjectiles++;
-                _poolWarning = false;
-                _cooldown = fireInterval;
                 ProjectileFired?.Invoke(bullet.motion.position, bullet.motion.velocity);
-                return;
-            }
-            if (!_poolWarning)
-            {
-                Debug.LogWarning("[MathRun] Projectile pool exhausted; firing will resume when a slot is free.");
-                _poolWarning = true;
             }
         }
 

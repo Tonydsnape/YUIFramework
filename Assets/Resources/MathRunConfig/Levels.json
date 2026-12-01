@@ -1,0 +1,15 @@
+{
+  "1": {
+    "arenaResource": "MathRunConfig/LevelArena",
+    "enemyCount": 20,
+    "spawnMinPixels": 500,
+    "spawnMaxPixels": 650,
+    "playerHealth": 10,
+    "enemyHealth": 1,
+    "projectileDamage": 1,
+    "scatter": { "stepDegrees": 10, "startingRank": 1 },
+    "enemyDamage": 1,
+    "enemyAttackInterval": 0.5,
+    "enemyAttackReach": 0.2
+  }
+}

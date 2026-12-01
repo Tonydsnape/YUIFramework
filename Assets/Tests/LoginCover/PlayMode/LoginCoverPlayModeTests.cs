@@ -386,6 +386,240 @@ public sealed class LoginCoverPlayModeTests
     });
 
     [UnityTest]
+    public IEnumerator LevelRandomSpawnsRespectDistanceAndAvoidObstaclesAcrossSeeds() => UniTask.ToCoroutine(async () =>
+    {
+        var oldRandom = UnityEngine.Random.state;
+        var definition = (await LevelCatalog.LoadAsync(CancellationToken.None)).Get(1);
+        var reference = Resources.Load<LevelArenaReference>(definition.ArenaResource);
+        Assert.That(reference, Is.Not.Null);
+        Assert.That(reference.arena, Is.Not.Null);
+        try
+        {
+            for (var seed = 0; seed < 20; seed++)
+            {
+                UnityEngine.Random.InitState(seed);
+                var arena = UnityEngine.Object.Instantiate(reference.arena);
+                try
+                {
+                    var map = arena.GetComponent<GrayboxFloorMap>();
+                    var combat = arena.GetComponent<GrayboxCombat>();
+                    combat.ConfigureLevel(definition);
+                    var data = new SerializedObject(combat);
+                    var spawns = data.FindProperty("enemySpawns");
+                    Assert.That(spawns.arraySize, Is.EqualTo(20));
+                    var points = new System.Collections.Generic.List<Vector2>();
+                    for (var i = 0; i < spawns.arraySize; i++)
+                    {
+                        var point = spawns.GetArrayElementAtIndex(i).FindPropertyRelative("position").vector2Value;
+                        Assert.That(point.magnitude, Is.GreaterThanOrEqualTo(500f * 12f / 1080f - .0001f), "seed " + seed);
+                        Assert.That(map.IsNavigationPositionClear(0, point, .35f), Is.True, "seed " + seed);
+                        foreach (var other in points) Assert.That(Vector2.Distance(point, other), Is.GreaterThanOrEqualTo(.7f));
+                        points.Add(point);
+                    }
+                }
+                finally { arena.SetActive(false); UnityEngine.Object.Destroy(arena); }
+                await UniTask.NextFrame();
+            }
+        }
+        finally { UnityEngine.Random.state = oldRandom; }
+    });
+
+    [UnityTest]
+    public IEnumerator FirstLevelSpawnsAndVictoryRetryAndHazardFailureWork() => UniTask.ToCoroutine(async () =>
+    {
+        var cover = await _ui.Navigator.PushAsync<LoginCoverPageContext>();
+        await cover.EnterAsync();
+        _ui.Navigator.CurrentPage.ViewObject.transform.Find("Background/SafeArea/Start").GetComponent<Button>().onClick.Invoke();
+        await UniTask.WaitUntil(() => _ui.Navigator.CurrentPageType == typeof(LevelPageContext))
+            .Timeout(TimeSpan.FromSeconds(10));
+        var page = _ui.Navigator.CurrentPage;
+        var safe = page.ViewObject.transform.Find("SafeArea");
+        GrayboxCombat combat = null;
+        await UniTask.WaitUntil(() =>
+        {
+            combat = UnityEngine.Object.FindObjectOfType<GrayboxCombat>();
+            return combat && combat.LivingEnemies == 20;
+        }).Timeout(TimeSpan.FromSeconds(10));
+        Assert.That(combat.PlayerHealth, Is.EqualTo(10));
+        var enemies = combat.transform.GetComponentsInChildren<SpriteRenderer>();
+        var count = 0;
+        foreach (var enemy in enemies)
+        {
+            if (enemy.name != "Enemy") continue;
+            count++;
+            Assert.That(((Vector2)enemy.transform.position).magnitude, Is.GreaterThanOrEqualTo(500f * 12f / 1080f - .05f));
+            Assert.That(enemy.GetComponent<CircleCollider2D>(), Is.Not.Null);
+        }
+        Assert.That(count, Is.EqualTo(20));
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(GrayboxCombat).GetField("enemySpeed", flags).SetValue(combat, 0f);
+        typeof(GrayboxCombat).GetField("fireInterval", flags).SetValue(combat, .03f);
+        var array = (Array)typeof(GrayboxCombat).GetField("_enemies", flags).GetValue(combat);
+        var position = array.GetType().GetElementType().GetField("position");
+        for (var i = 0; i < array.Length; i++)
+        {
+            var enemy = array.GetValue(i);
+            position.SetValue(enemy, new Vector2(-1.6f, 0));
+            array.SetValue(enemy, i);
+        }
+        await UniTask.WaitUntil(() => safe.Find("Result").gameObject.activeSelf).Timeout(TimeSpan.FromSeconds(15));
+        Assert.That(combat.LivingEnemies, Is.Zero);
+        Assert.That(safe.Find("Result/Title").GetComponent<TextMeshProUGUI>().text, Is.EqualTo(GameSettings.Text("关卡成功", "Victory")));
+        Assert.That(combat.GetComponentInChildren<PlayerMotor2D>().enabled, Is.False);
+        safe.Find("Result/Retry").GetComponent<Button>().onClick.Invoke();
+        await UniTask.WaitUntil(() => safe.Find("Result").gameObject.activeSelf == false &&
+            UnityEngine.Object.FindObjectOfType<GrayboxCombat>() &&
+            UnityEngine.Object.FindObjectOfType<GrayboxCombat>().LivingEnemies == 20).Timeout(TimeSpan.FromSeconds(10));
+        var map = UnityEngine.Object.FindObjectOfType<GrayboxFloorMap>();
+        map.KillPlayer(GrayboxDeathCause.Cliff);
+        Assert.That(safe.Find("Result").gameObject.activeSelf, Is.True);
+        Assert.That(safe.Find("Result/Title").GetComponent<TextMeshProUGUI>().text, Is.EqualTo(GameSettings.Text("挑战失败", "Defeat")));
+        safe.Find("Result/Lobby").GetComponent<Button>().onClick.Invoke();
+        await UniTask.WaitUntil(() => _ui.Navigator.CurrentPageType == typeof(MainMenuPageContext))
+            .Timeout(TimeSpan.FromSeconds(10));
+        await UniTask.NextFrame();
+        Assert.That(UnityEngine.Object.FindObjectOfType<GrayboxCombat>(), Is.Null);
+    });
+
+    [UnityTest]
+    public IEnumerator LevelEnemiesAttackWithoutOverlapAndDefeatPlayerAtConfiguredCooldown() => UniTask.ToCoroutine(async () =>
+    {
+        var cover = await _ui.Navigator.PushAsync<LoginCoverPageContext>();
+        await cover.EnterAsync();
+        _ui.Navigator.CurrentPage.ViewObject.transform.Find("Background/SafeArea/Start").GetComponent<Button>().onClick.Invoke();
+        await UniTask.WaitUntil(() => _ui.Navigator.CurrentPageType == typeof(LevelPageContext))
+            .Timeout(TimeSpan.FromSeconds(10));
+        var safe = _ui.Navigator.CurrentPage.ViewObject.transform.Find("SafeArea");
+        GrayboxCombat combat = null;
+        await UniTask.WaitUntil(() => { combat = UnityEngine.Object.FindObjectOfType<GrayboxCombat>(); return combat && combat.LivingEnemies == 20; })
+            .Timeout(TimeSpan.FromSeconds(10));
+        var player = combat.GetComponentInChildren<PlayerMotor2D>();
+        player.GetComponent<PlayerInput2D>().enabled = false;
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(GrayboxCombat).GetField("_cooldown", flags).SetValue(combat, 1000f);
+        typeof(GrayboxCombat).GetField("enemySpeed", flags).SetValue(combat, 2f);
+        var array = (Array)typeof(GrayboxCombat).GetField("_enemies", flags).GetValue(combat);
+        var type = array.GetType().GetElementType();
+        for (var i = 0; i < array.Length; i++)
+        {
+            var enemy = array.GetValue(i);
+            if (i == 0) type.GetField("position").SetValue(enemy, new Vector2(-2, 0));
+            else
+            {
+                type.GetField("alive").SetValue(enemy, false);
+                ((SpriteRenderer)type.GetField("view").GetValue(enemy)).enabled = false;
+                ((CircleCollider2D)type.GetField("collider").GetValue(enemy)).enabled = false;
+            }
+            array.SetValue(enemy, i);
+        }
+        var times = new System.Collections.Generic.List<float>();
+        combat.EnemyAttacked += _ => times.Add(Time.fixedTime);
+        var tracked = ((SpriteRenderer)type.GetField("view").GetValue(array.GetValue(0))).transform;
+        typeof(GrayboxCombat).GetField("enemySpeed", flags).SetValue(combat, 0f);
+        await UniTask.Delay(TimeSpan.FromSeconds(.1));
+        player.SetMoveInput(Vector2.left);
+        var moveUntil = Time.realtimeSinceStartup + .6f;
+        await UniTask.WaitUntil(() =>
+        {
+            Assert.That(Vector2.Distance(tracked.position, player.transform.position), Is.GreaterThanOrEqualTo(.84f));
+            return Time.realtimeSinceStartup >= moveUntil;
+        });
+        player.SetMoveInput(Vector2.zero);
+        typeof(GrayboxCombat).GetField("enemySpeed", flags).SetValue(combat, 2f);
+        var deadline = Time.realtimeSinceStartup + 10f;
+        await UniTask.WaitUntil(() =>
+        {
+            Assert.That(Vector2.Distance(tracked.position, player.transform.position), Is.GreaterThanOrEqualTo(.84f));
+            if (Time.realtimeSinceStartup > deadline) Assert.Fail("Enemy did not defeat the player.");
+            return safe.Find("Result").gameObject.activeSelf;
+        });
+        Assert.That(times.Count, Is.EqualTo(10));
+        for (var i = 1; i < times.Count; i++)
+            Assert.That(times[i] - times[i - 1], Is.GreaterThanOrEqualTo(.499f));
+        Assert.That(combat.PlayerHealth, Is.Zero);
+        Assert.That(safe.Find("Result/Title").GetComponent<TextMeshProUGUI>().text,
+            Is.EqualTo(GameSettings.Text("挑战失败", "Defeat")));
+    });
+
+    [UnityTest]
+    public IEnumerator LevelNearbyEnemiesHaveIndependentAttackCooldowns() => UniTask.ToCoroutine(async () =>
+    {
+        var cover = await _ui.Navigator.PushAsync<LoginCoverPageContext>();
+        await cover.EnterAsync();
+        _ui.Navigator.CurrentPage.ViewObject.transform.Find("Background/SafeArea/Start").GetComponent<Button>().onClick.Invoke();
+        await UniTask.WaitUntil(() => _ui.Navigator.CurrentPageType == typeof(LevelPageContext))
+            .Timeout(TimeSpan.FromSeconds(10));
+        GrayboxCombat combat = null;
+        await UniTask.WaitUntil(() => { combat = UnityEngine.Object.FindObjectOfType<GrayboxCombat>(); return combat && combat.LivingEnemies == 20; })
+            .Timeout(TimeSpan.FromSeconds(10));
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(GrayboxCombat).GetField("_cooldown", flags).SetValue(combat, 1000f);
+        typeof(GrayboxCombat).GetField("enemySpeed", flags).SetValue(combat, 0f);
+        var array = (Array)typeof(GrayboxCombat).GetField("_enemies", flags).GetValue(combat);
+        var type = array.GetType().GetElementType();
+        for (var i = 0; i < array.Length; i++)
+        {
+            var enemy = array.GetValue(i);
+            if (i < 2) type.GetField("position").SetValue(enemy, new Vector2(i == 0 ? -1 : 1, 0));
+            else
+            {
+                type.GetField("alive").SetValue(enemy, false);
+                ((SpriteRenderer)type.GetField("view").GetValue(enemy)).enabled = false;
+                ((CircleCollider2D)type.GetField("collider").GetValue(enemy)).enabled = false;
+            }
+            array.SetValue(enemy, i);
+        }
+        await UniTask.WaitUntil(() => combat.PlayerHealth < 10).Timeout(TimeSpan.FromSeconds(5));
+        Assert.That(combat.PlayerHealth, Is.EqualTo(8), "Both enemies should attack without a shared cooldown.");
+        await UniTask.Delay(TimeSpan.FromSeconds(.2));
+        Assert.That(combat.PlayerHealth, Is.EqualTo(8));
+        await UniTask.WaitUntil(() => combat.PlayerHealth < 8).Timeout(TimeSpan.FromSeconds(2));
+        Assert.That(combat.PlayerHealth, Is.EqualTo(6));
+    });
+
+    [UnityTest]
+    public IEnumerator LevelResultFitsSafeAreaAndFocusesRetry() => UniTask.ToCoroutine(async () =>
+    {
+        var cover = await _ui.Navigator.PushAsync<LoginCoverPageContext>();
+        await cover.EnterAsync();
+        _ui.Navigator.CurrentPage.ViewObject.transform.Find("Background/SafeArea/Start").GetComponent<Button>().onClick.Invoke();
+        await UniTask.WaitUntil(() => _ui.Navigator.CurrentPageType == typeof(LevelPageContext))
+            .Timeout(TimeSpan.FromSeconds(10));
+        var page = _ui.Navigator.CurrentPage;
+        var safe = page.ViewObject.transform.Find("SafeArea");
+        GrayboxCombat combat = null;
+        await UniTask.WaitUntil(() => { combat = UnityEngine.Object.FindObjectOfType<GrayboxCombat>(); return combat && combat.LivingEnemies == 20; })
+            .Timeout(TimeSpan.FromSeconds(10));
+        combat.GetComponent<GrayboxFloorMap>().KillPlayer(GrayboxDeathCause.River);
+        Assert.That(_ui.RootRuntime.EventSystem.currentSelectedGameObject, Is.SameAs(safe.Find("Result/Retry").gameObject));
+        var canvas = _ui.RootRuntime.Root.GetComponent<Canvas>();
+        var root = (RectTransform)canvas.transform;
+        canvas.GetComponent<CanvasScaler>().enabled = false;
+        canvas.renderMode = RenderMode.WorldSpace;
+        _ui.RootRuntime.ScreenLayout.enabled = false;
+        foreach (var size in new[] { new Vector2(1280, 720), new Vector2(1440, 1080), new Vector2(3440, 1440) })
+        {
+            var scale = Mathf.Min(size.x / 1920f, size.y / 1080f);
+            root.sizeDelta = size / scale;
+            _ui.RootRuntime.ScreenLayout.Apply(new UIScreenFrame(size, new Rect(50, 30, size.x - 100, size.y - 60)),
+                new Rect(0, 0, 1, 1));
+            await UniTask.NextFrame();
+            Canvas.ForceUpdateCanvases();
+            var bounds = BoundsIn((RectTransform)safe, (RectTransform)page.ViewObject.transform);
+            foreach (var label in page.ViewObject.GetComponentsInChildren<TextMeshProUGUI>())
+            {
+                var rect = BoundsIn((RectTransform)label.transform, (RectTransform)page.ViewObject.transform);
+                Assert.That(rect.xMin, Is.GreaterThanOrEqualTo(bounds.xMin - .1f));
+                Assert.That(rect.xMax, Is.LessThanOrEqualTo(bounds.xMax + .1f));
+                Assert.That(rect.yMin, Is.GreaterThanOrEqualTo(bounds.yMin - .1f));
+                Assert.That(rect.yMax, Is.LessThanOrEqualTo(bounds.yMax + .1f));
+                label.ForceMeshUpdate();
+                Assert.That(label.isTextOverflowing, Is.False, size + ": " + label.text);
+            }
+        }
+    });
+
+    [UnityTest]
     public IEnumerator LobbyShowsConfiguredCharacterMusicAndSafeLayout() => UniTask.ToCoroutine(async () =>
     {
         var cover = await _ui.Navigator.PushAsync<LoginCoverPageContext>();

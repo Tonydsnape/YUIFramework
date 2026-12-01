@@ -57,8 +57,8 @@ public sealed class MainMenuPageContext : BasePageContext
         if (!effects) throw new InvalidOperationException("Lobby requires effect slot configuration.");
         effects.Mount(behind, front);
 
-        _start = MakeButton(safe, "Start", "开始游戏 · 待开放", new Vector2(.39f, .075f), new Vector2(.61f, .145f));
-        _start.interactable = false;
+        _start = MakeButton(safe, "Start", "开始游戏", new Vector2(.39f, .075f), new Vector2(.61f, .145f));
+        _start.onClick.AddListener(OnStartClicked);
         _musicButton = MakeButton(safe, "Music", "", new Vector2(.83f, .035f), new Vector2(.975f, .115f));
         _musicLabel = _musicButton.GetComponentInChildren<TextMeshProUGUI>();
         _musicButton.onClick.AddListener(ToggleMusic);
@@ -83,6 +83,7 @@ public sealed class MainMenuPageContext : BasePageContext
         if (_characterButton) _characterButton.onClick.RemoveListener(OnCharacterClicked);
         if (_musicButton) _musicButton.onClick.RemoveListener(ToggleMusic);
         if (_setting) _setting.onClick.RemoveListener(OnSettingsClicked);
+        if (_start) _start.onClick.RemoveListener(OnStartClicked);
         GameSettings.Changed -= ApplySettings;
     }
 
@@ -125,7 +126,17 @@ public sealed class MainMenuPageContext : BasePageContext
         _characterButton.GetComponentInChildren<TextMeshProUGUI>().text = GameSettings.Text("角色", "Characters");
         _skills.GetComponentInChildren<TextMeshProUGUI>().text = GameSettings.Text("技能 · 待开放", "Skills · Soon");
         _equipment.GetComponentInChildren<TextMeshProUGUI>().text = GameSettings.Text("装备 · 待开放", "Equipment · Soon");
-        _start.GetComponentInChildren<TextMeshProUGUI>().text = GameSettings.Text("开始游戏 · 待开放", "Start · Soon");
+        _start.GetComponentInChildren<TextMeshProUGUI>().text = GameSettings.Text("开始游戏", "Start");
+    }
+
+    private void OnStartClicked()
+    {
+        if (IsInteractable && !Services.Navigator.IsBusy) OpenLevelAsync().Forget(Debug.LogException);
+    }
+    private async UniTask OpenLevelAsync()
+    {
+        try { await Services.Navigator.PushAsync<LevelPageContext>(1, cancellationToken: LifetimeToken); }
+        catch (OperationCanceledException) when (LifetimeToken.IsCancellationRequested) { }
     }
 
     private void OnSettingsClicked()

@@ -27,8 +27,15 @@ public sealed class GrayboxPlayModeTests
     public void ObstaclesKeepSlicedBordersAndCollisionDimensions()
     {
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/GameContent/Gameplay/GrayboxArena.prefab");
-        var names = new[] { "ObstacleA", "ObstacleB", "ObstacleC" };
-        var sizes = new[] { new Vector2(1, 4), new Vector2(2, 1), new Vector2(4, 1) };
+        var names = new[] { "ObstacleA", "ObstacleB", "ObstacleC", "UpperObstacle",
+            "Floor0BoundaryLeft", "Floor0BoundaryRight", "Floor0BoundaryTop", "Floor0BoundaryBottom",
+            "Floor1BoundaryLeft", "Floor1BoundaryRight", "Floor1BoundaryTop", "Floor1BoundaryBottom",
+            "Floor0Cliff", "Floor1Cliff", "Floor0River", "Floor1River", "RampDown", "Ladder/RampArea" };
+        var sizes = new[] { new Vector2(1, 4), new Vector2(2, 1), new Vector2(4, 1), new Vector2(1, 2),
+            new Vector2(.5f, 10), new Vector2(.5f, 10), new Vector2(15.5f, .5f), new Vector2(15.5f, .5f),
+            new Vector2(.5f, 10), new Vector2(.5f, 10), new Vector2(15.5f, .5f), new Vector2(15.5f, .5f),
+            new Vector2(1.7f, 1.4f), new Vector2(1.7f, 1.4f), new Vector2(1.6f, 1.5f),
+            new Vector2(1.6f, 1.5f), new Vector2(2.5f, .6f), new Vector2(2.5f, .6f) };
         var arena = UnityEngine.Object.Instantiate(prefab);
         try
         {
@@ -42,11 +49,16 @@ public sealed class GrayboxPlayModeTests
                 Assert.That(renderer.drawMode, Is.EqualTo(SpriteDrawMode.Sliced));
                 Assert.That(obstacle.localScale, Is.EqualTo(Vector3.one));
                 Assert.That(renderer.size, Is.EqualTo(sizes[i]));
-                Assert.That(collider.size, Is.EqualTo(sizes[i]));
                 Assert.That(renderer.bounds.size.x, Is.EqualTo(sizes[i].x).Within(0.001f));
                 Assert.That(renderer.bounds.size.y, Is.EqualTo(sizes[i].y).Within(0.001f));
-                Assert.That(collider.bounds.size.x, Is.EqualTo(sizes[i].x).Within(0.001f));
-                Assert.That(collider.bounds.size.y, Is.EqualTo(sizes[i].y).Within(0.001f));
+                if (collider)
+                {
+                    Assert.That(collider.size.x, Is.EqualTo(sizes[i].x).Within(.001f));
+                    Assert.That(collider.size.y, Is.EqualTo(sizes[i].y).Within(.001f));
+                    Assert.That(collider.bounds.size.x, Is.EqualTo(sizes[i].x).Within(0.001f));
+                    Assert.That(collider.bounds.size.y, Is.EqualTo(sizes[i].y).Within(0.001f));
+                }
+                else Assert.That(names[i], Is.EqualTo("Ladder/RampArea"));
             }
         }
         finally
@@ -571,6 +583,69 @@ public sealed class GrayboxPlayModeTests
         Assert.That(value.AtLevel(4), Is.EqualTo(17.5f));
         Assert.Throws<ArgumentOutOfRangeException>(() => value.AtLevel(0));
     }
+
+    [TestCase(10f, 9, 90f)]
+    [TestCase(22f, 4, 88f)]
+    [TestCase(22.5f, 4, 90f)]
+    public void ScatterUpgradesAddSymmetricPairsWithoutPassingRightAngles(float step, int cap, float outer)
+    {
+        var pattern = new ScatterShotPattern(step, 0);
+        var main = new Vector2(-3, 4);
+        for (var rank = 0; rank <= cap; rank++)
+        {
+            if (rank > 0) Assert.That(pattern.TryUpgrade(), Is.True);
+            Assert.That(pattern.ShotCount, Is.EqualTo(1 + rank * 2));
+            Assert.That(pattern.Velocity(main, 0), Is.EqualTo(main));
+            for (var pair = 1; pair <= rank; pair++)
+            {
+                var left = pattern.Velocity(main, pair * 2 - 1);
+                var right = pattern.Velocity(main, pair * 2);
+                Assert.That(Vector2.SignedAngle(main, left), Is.EqualTo(pair * step).Within(.001f));
+                Assert.That(Vector2.SignedAngle(main, right), Is.EqualTo(-pair * step).Within(.001f));
+                Assert.That(left.magnitude, Is.EqualTo(main.magnitude).Within(.0001f));
+                Assert.That(right.magnitude, Is.EqualTo(main.magnitude).Within(.0001f));
+            }
+        }
+        Assert.That(pattern.TryUpgrade(), Is.False);
+        Assert.That(Vector2.SignedAngle(main, pattern.Velocity(main, pattern.ShotCount - 1)),
+            Is.EqualTo(-outer).Within(.001f));
+    }
+
+    [UnityTest]
+    public IEnumerator ScatterFiresOneVolleyPerCooldownAndUpgradesTheNextVolley() => UniTask.ToCoroutine(async () =>
+    {
+        var definition = (await LevelCatalog.LoadAsync(System.Threading.CancellationToken.None)).Get(1);
+        var reference = Resources.Load<LevelArenaReference>(definition.ArenaResource);
+        var arena = UnityEngine.Object.Instantiate(reference.arena);
+        try
+        {
+            var combat = arena.GetComponent<GrayboxCombat>();
+            combat.ConfigureLevel(definition);
+            var data = new SerializedObject(combat);
+            data.FindProperty("enemySpeed").floatValue = 0;
+            data.FindProperty("enemyHealth").floatValue = 100;
+            var spawns = data.FindProperty("enemySpawns");
+            spawns.arraySize = 1;
+            spawns.GetArrayElementAtIndex(0).FindPropertyRelative("position").vector2Value = new Vector2(-2, 0);
+            data.ApplyModifiedPropertiesWithoutUndo();
+            arena.GetComponentInChildren<PlayerInput2D>().enabled = false;
+            var velocities = new List<Vector2>();
+            var times = new List<float>();
+            combat.ProjectileFired += (_, velocity) => { velocities.Add(velocity); times.Add(Time.fixedTime); };
+            await UniTask.WaitUntil(() => velocities.Count >= 3).Timeout(TimeSpan.FromSeconds(5));
+            Assert.That(combat.TryUpgradeScatter(), Is.True);
+            await UniTask.WaitUntil(() => velocities.Count >= 8).Timeout(TimeSpan.FromSeconds(5));
+            var angles = new[] { 0, 10, -10, 0, 10, -10, 20, -20 };
+            for (var i = 0; i < angles.Length; i++)
+            {
+                Assert.That(Vector2.SignedAngle(Vector2.left, velocities[i]), Is.EqualTo(angles[i]).Within(.001f));
+                Assert.That(times[i], Is.EqualTo(i < 3 ? times[0] : times[3]));
+            }
+            Assert.That(times[3] - times[0], Is.GreaterThanOrEqualTo(.5f - .001f));
+            Assert.That(definition.StartingScatter.Rank, Is.EqualTo(1), "Upgrading a run must not mutate its config.");
+        }
+        finally { arena.SetActive(false); UnityEngine.Object.Destroy(arena); }
+    });
 
     [UnityTest]
     public IEnumerator CombatTargetsNearestSameFloorAndKillsWithLeveledDamage() => UniTask.ToCoroutine(async () =>
